@@ -31,6 +31,7 @@ import { formatDate } from '../../utils/dateFormat'
 import { addRecentSearch, clearRecentSearches, getRecentSearches } from '../../utils/searchHistory'
 import { getFinancialSummary, type FinancialActivity } from '../../services/accountingService'
 import { useLiveFocusItems } from '../../hooks/useLiveFocusItems'
+import { getReadNotificationIds, markNotificationsRead } from '../../services/accountService'
 
 import './Header.css'
 import './CurrencyMenu.css'
@@ -40,10 +41,9 @@ type Props = {
   onToggleSidebar: () => void
 }
 
-const notificationStorageKey='wealthos-read-event-notifications'
+const legacyNotificationStorageKey='wealthos-read-event-notifications'
 const announcedNotificationStorageKey='wealthos-announced-event-notifications-v10'
 const storedIds=(key:string)=>{try{return new Set<string>(JSON.parse(localStorage.getItem(key)??'[]') as string[])}catch{return new Set<string>()}}
-const readNotificationIds=()=>storedIds(notificationStorageKey)
 
 export default function Header({
   onToggleSidebar,
@@ -56,7 +56,7 @@ export default function Header({
     ()=>focusItems.filter((item) => item.id.startsWith('card-') || item.id.startsWith('distribution-') || item.id.startsWith('rent-')),
     [focusItems],
   )
-  const [readIds,setReadIds]=useState<Set<string>>(readNotificationIds)
+  const [readIds,setReadIds]=useState<Set<string>>(new Set())
   const unreadAttentionNotifications=useMemo(()=>attentionNotifications.filter(item=>!readIds.has(item.id)),[attentionNotifications,readIds])
   const unreadCardNotifications=useMemo(()=>unreadAttentionNotifications.filter(item=>item.id.startsWith('card-')),[unreadAttentionNotifications])
   const unreadDistributionNotifications=useMemo(()=>unreadAttentionNotifications.filter(item=>item.id.startsWith('distribution-')),[unreadAttentionNotifications])
@@ -91,17 +91,20 @@ export default function Header({
       setPendingReviewCount(batches.reduce((total, batch) => total + batch.operations.filter((item) => item.status === 'PENDING').length, 0))
       setDueReminderCount(batches.filter((batch) => batch.reminder_due).length)
     }).catch(() => undefined)
-    getFinancialSummary().then(summary=>{const read=readNotificationIds();setPaymentEvents(summary.recent_activity.filter(item=>item.related_reference?.startsWith('credit-card-payment:')&&!read.has(String(item.id))))}).catch(()=>setPaymentEvents([]))
+    Promise.all([getFinancialSummary(),getReadNotificationIds()]).then(([summary,preferences])=>{const read=new Set(preferences.read_notification_ids);setReadIds(read);setPaymentEvents(summary.recent_activity.filter(item=>item.related_reference?.startsWith('credit-card-payment:')&&!read.has(String(item.id))))}).catch(()=>setPaymentEvents([]))
   }, [notificationsOpen])
 
   const notificationCount=pendingReviewCount+paymentEvents.length+unreadAttentionNotifications.length
-  const markCardNotificationRead=(id:string)=>{setReadIds(current=>{const next=new Set(current);next.add(id);localStorage.setItem(notificationStorageKey,JSON.stringify([...next].slice(-200)));return next})}
-  const openPaymentEvent=(item:FinancialActivity)=>{const read=readNotificationIds();read.add(String(item.id));localStorage.setItem(notificationStorageKey,JSON.stringify([...read].slice(-100)));setPaymentEvents(current=>current.filter(event=>event.id!==item.id));setNotificationsOpen(false);navigate('/activity')}
+  const markCardNotificationRead=(id:string)=>{setReadIds(current=>new Set(current).add(id));setPaymentEvents(current=>current.filter(event=>String(event.id)!==id));void markNotificationsRead([id]).then(value=>setReadIds(new Set(value.read_notification_ids))).catch(()=>getReadNotificationIds().then(value=>setReadIds(new Set(value.read_notification_ids))).catch(()=>undefined))}
+  const openPaymentEvent=(item:FinancialActivity)=>{markCardNotificationRead(String(item.id));setNotificationsOpen(false);navigate('/activity')}
 
   useEffect(()=>{
-    const syncReadNotifications=()=>setReadIds(readNotificationIds())
-    window.addEventListener('wealthos-notifications-read',syncReadNotifications)
-    return()=>window.removeEventListener('wealthos-notifications-read',syncReadNotifications)
+    const syncReadNotifications=()=>{void getReadNotificationIds().then(async value=>{const legacy=[...storedIds(legacyNotificationStorageKey)];if(legacy.length){const merged=await markNotificationsRead(legacy);localStorage.removeItem(legacyNotificationStorageKey);setReadIds(new Set(merged.read_notification_ids));return}setReadIds(new Set(value.read_notification_ids))}).catch(()=>undefined)}
+    const syncWhenVisible=()=>{if(document.visibilityState==='visible')syncReadNotifications()}
+    syncReadNotifications()
+    window.addEventListener('focus',syncReadNotifications)
+    document.addEventListener('visibilitychange',syncWhenVisible)
+    return()=>{window.removeEventListener('focus',syncReadNotifications);document.removeEventListener('visibilitychange',syncWhenVisible)}
   },[])
 
   useEffect(()=>{

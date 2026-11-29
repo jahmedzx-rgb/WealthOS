@@ -17,7 +17,7 @@ services:
       - key: APP_VERSION
         value: 0.2.0-beta.1
       - key: MIGRATION_HEAD
-        value: d8e42f6a1b90
+        value: e9f53a7c2d61
       - key: WEB_SESSION_HOURS
         value: "12"
       - key: WEB_MAX_USERS

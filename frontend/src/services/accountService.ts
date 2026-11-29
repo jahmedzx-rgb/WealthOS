@@ -9,6 +9,9 @@ export type AccountPreferences={quick_action_ids:string[]|null}
 export const getAccountPreferences=()=>apiGet<AccountPreferences>('/account/preferences')
 export const updateAccountPreferences=(quick_action_ids:string[])=>apiPatch<AccountPreferences>('/account/preferences',{quick_action_ids})
 export const updatePreferredLanguage=(preferred_language:'ar'|'en')=>apiPatch<{preferred_language:'ar'|'en'}>('/account/preferences/language',{preferred_language})
+export type ReadNotificationPreferences={read_notification_ids:string[]}
+export const getReadNotificationIds=()=>apiGet<ReadNotificationPreferences>('/account/preferences/notifications/read')
+export const markNotificationsRead=(notification_ids:string[])=>apiPost<ReadNotificationPreferences>('/account/preferences/notifications/read',{notification_ids})
 export type SetupStatus={completed:boolean;has_existing_data:boolean;legacy_data_found:boolean;requires_unlock:boolean;unlocked:boolean;profile:{id:number;full_name:string;email:string}|null}
 export type SetupRequest={full_name:string;email:string;local_password:string|null;preferred_language:'ar'|'en';base_currency_code:string;enabled_currency_codes:string[];nationality:string|null;country_of_residence:string|null;tax_residence:string|null;investor_type:'INDIVIDUAL'|'ENTITY';local_data_acknowledged:boolean;existing_data_choice:'RESUME_EXISTING'|'START_CLEAN'|'REVIEW_MIGRATION'|null}
 export const getSetupStatus=()=>apiGet<SetupStatus>('/account/setup-status')

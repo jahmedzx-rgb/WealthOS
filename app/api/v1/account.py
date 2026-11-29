@@ -29,6 +29,10 @@ class LanguagePreference(BaseModel):
     preferred_language: str = Field(pattern="^(ar|en)$")
 
 
+class ReadNotificationsRequest(BaseModel):
+    notification_ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class AccountProfileUpdate(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=5, max_length=255)
@@ -423,6 +427,27 @@ def update_language_preference(request: LanguagePreference, user: User = Depends
     db.commit()
     db.refresh(user)
     return {"preferred_language": user.preferred_language}
+
+
+@router.get("/preferences/notifications/read")
+def read_notifications(user: User = Depends(current_user)):
+    return {"read_notification_ids": user.read_notification_ids or []}
+
+
+@router.post("/preferences/notifications/read")
+def mark_notifications_read(request: ReadNotificationsRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    current = list(user.read_notification_ids or [])
+    changed = False
+    for raw_id in request.notification_ids:
+        notification_id = raw_id.strip()[:180]
+        if notification_id and notification_id not in current:
+            current.append(notification_id)
+            changed = True
+    if changed:
+        user.read_notification_ids = current[-500:]
+        db.commit()
+        db.refresh(user)
+    return {"read_notification_ids": user.read_notification_ids or []}
 
 
 @router.get("/backup")
