@@ -1,6 +1,7 @@
 package com.wealthos.connect
 
 import android.app.Notification
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
@@ -30,5 +31,18 @@ class MessagesNotificationListener : NotificationListenerService() {
             emptySet(),
         ) ?: return
         SmsSyncWorker.enqueue(this, record)
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        requestRebind(this)
+    }
+
+    companion object {
+        fun requestRebind(context: android.content.Context) {
+            NotificationListenerService.requestRebind(
+                ComponentName(context, MessagesNotificationListener::class.java),
+            )
+        }
     }
 }

@@ -91,7 +91,8 @@ class MainActivity: AppCompatActivity() {
                 .onSuccess { result ->
                     config.apiBase = base; config.deviceId = result.deviceId; config.deviceToken = result.deviceToken; config.senderAllowlist = result.senders
                     config.historySince = LocalDate.of(2026,10,15).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                    runOnUiThread { pairButton.isEnabled = true; pairButton.text = "Re-pair phone"; pairingSecret.setText(""); showStatus("Phone paired. Enable Google Messages access to receive new financial operations.", true) }
+                    MessagesNotificationListener.requestRebind(this)
+                    runOnUiThread { pairButton.isEnabled = true; pairButton.text = "Re-pair phone"; pairingSecret.setText(""); showStatus("Phone paired. Continuous sync is ready; enable Google Messages access once.", true) }
                 }.onFailure { error -> runOnUiThread { pairButton.isEnabled = true; showStatus(error.message ?: "Pairing failed.", false) } }
         }
     }
@@ -102,7 +103,8 @@ class MainActivity: AppCompatActivity() {
     }
     private fun refreshAccessStatus() {
         val enabled = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
-        showStatus(if (enabled) "Connected. New financial messages will sync automatically." else "Connected, but Google Messages access is not enabled yet.", enabled)
+        if (enabled) MessagesNotificationListener.requestRebind(this)
+        showStatus(if (enabled) "Connected. Continuous sync is active and will resume automatically." else "Connected, but Google Messages access is not enabled yet.", enabled)
     }
     private fun showStatus(text: String, success: Boolean) { status.text = text; status.setTextColor(if(success) Color.rgb(25,130,75) else Color.rgb(185,45,45)) }
 }
