@@ -1,4 +1,12 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
+const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim()
+const isHostedRenderApp = window.location.hostname.endsWith('.onrender.com')
+
+// The hosted application must always write through its own Render API. This
+// prevents a stale build-time variable from ever redirecting financial writes
+// to localhost or to another deployment.
+const API_BASE_URL = isHostedRenderApp
+  ? '/api/v1'
+  : configuredApiBaseUrl || '/api/v1'
 
 function readableErrorDetail(detail: unknown): string | null {
   if (typeof detail === 'string') return detail
