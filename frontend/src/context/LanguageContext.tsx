@@ -1876,8 +1876,8 @@ type LanguageContextValue = { language: Language; direction: 'ltr'|'rtl'; setLan
 const LanguageContext=createContext<LanguageContextValue|null>(null)
 
 export function LanguageProvider({children}:{children:ReactNode}){
-  const [language,setLanguageState]=useState<Language>(()=>localStorage.getItem('wealthos-language')==='ar'?'ar':'en')
-  const setLanguage=useCallback((next:Language)=>{setLanguageState(next);localStorage.setItem('wealthos-language',next)},[])
+  const [language,setLanguageState]=useState<Language>('en')
+  const setLanguage=useCallback((next:Language)=>{setLanguageState(next)},[])
   useEffect(()=>{document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr'},[language])
   const value=useMemo<LanguageContextValue>(()=>({language,direction:language==='ar'?'rtl':'ltr',setLanguage,toggleLanguage:()=>{const previous=language;const next=language==='ar'?'en':'ar';setLanguage(next);void updatePreferredLanguage(next).catch(()=>setLanguage(previous))},t:(text)=>language==='ar'?(arabic[text]??text):text}),[language,setLanguage])
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>

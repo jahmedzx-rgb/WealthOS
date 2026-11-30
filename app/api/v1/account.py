@@ -29,6 +29,28 @@ class LanguagePreference(BaseModel):
     preferred_language: str = Field(pattern="^(ar|en)$")
 
 
+POSITION_TABLE_COLUMNS = {
+    "quantity", "price", "costPrice", "cost", "market", "fair", "pl",
+    "dividend", "distributionFrequency", "yieldCost", "weight",
+}
+
+
+class UiPreferencesUpdate(BaseModel):
+    theme: str | None = Field(default=None, pattern="^(light|dark)$")
+    preferred_language: str | None = Field(default=None, pattern="^(ar|en)$")
+    positions_table_columns: list[str] | None = Field(default=None, min_length=1, max_length=8)
+
+    @field_validator("positions_table_columns")
+    @classmethod
+    def validate_positions_table_columns(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        unique = list(dict.fromkeys(value))
+        if any(column not in POSITION_TABLE_COLUMNS for column in unique):
+            raise ValueError("Unknown position table column.")
+        return unique
+
+
 class ReadNotificationsRequest(BaseModel):
     notification_ids: list[str] = Field(min_length=1, max_length=500)
 
@@ -427,6 +449,33 @@ def update_language_preference(request: LanguagePreference, user: User = Depends
     db.commit()
     db.refresh(user)
     return {"preferred_language": user.preferred_language}
+
+
+def _ui_preferences(user: User) -> dict:
+    return {
+        "theme": user.theme,
+        "preferred_language": user.preferred_language,
+        "positions_table_columns": user.positions_table_columns,
+    }
+
+
+@router.get("/preferences/ui")
+def ui_preferences(user: User = Depends(current_user)):
+    return _ui_preferences(user)
+
+
+@router.patch("/preferences/ui")
+def update_ui_preferences(request: UiPreferencesUpdate, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    supplied = request.model_fields_set
+    if "theme" in supplied:
+        user.theme = request.theme
+    if "preferred_language" in supplied and request.preferred_language is not None:
+        user.preferred_language = request.preferred_language
+    if "positions_table_columns" in supplied:
+        user.positions_table_columns = request.positions_table_columns
+    db.commit()
+    db.refresh(user)
+    return _ui_preferences(user)
 
 
 @router.get("/preferences/notifications/read")

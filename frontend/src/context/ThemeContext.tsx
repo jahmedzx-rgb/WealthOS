@@ -7,16 +7,19 @@ import {
 } from 'react'
 
 import type { ReactNode } from 'react'
+import { updateUiPreferences } from '../services/accountService'
 
 type Theme = 'light' | 'dark'
 
 type ThemeContextValue = {
   theme: Theme
+  setTheme: (theme: Theme) => void
   toggleTheme: () => void
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: 'light',
+  setTheme: () => {},
   toggleTheme: () => {},
 })
 
@@ -39,24 +42,20 @@ export function ThemeProvider({
   useEffect(() => {
     document.documentElement.dataset.theme = theme
 
-    localStorage.setItem(
-      'theme',
-      theme,
-    )
   }, [theme])
 
   function toggleTheme() {
-    setTheme((current) =>
-      current === 'light'
-        ? 'dark'
-        : 'light'
-    )
+    const previous = theme
+    const next = theme === 'light' ? 'dark' : 'light'
+    setTheme(next)
+    void updateUiPreferences({ theme: next }).catch(() => setTheme(previous))
   }
 
   return (
     <ThemeContext.Provider
       value={{
         theme,
+        setTheme,
         toggleTheme,
       }}
     >

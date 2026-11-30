@@ -19,9 +19,11 @@ def test_backend_profile_overwrites_authenticated_browser_cache_on_startup():
     assert "profile.id" in HYDRATOR
     assert "saveUserProfile" in HYDRATOR
     assert "setLanguage(profile.preferred_language)" in HYDRATOR
+    assert "getUiPreferences()" in HYDRATOR
+    assert "setTheme(theme)" in HYDRATOR
 
 
 def test_profile_language_is_not_reloaded_on_every_navigation():
     hydration_effect = HYDRATOR.split("getAccountProfile()", 1)[1]
-    assert "[setLanguage]" in hydration_effect
+    assert "[setLanguage,setTheme]" in hydration_effect
     assert "location.pathname,location.search,location.hash,setLanguage" not in HYDRATOR

@@ -9,6 +9,9 @@ export type AccountPreferences={quick_action_ids:string[]|null}
 export const getAccountPreferences=()=>apiGet<AccountPreferences>('/account/preferences')
 export const updateAccountPreferences=(quick_action_ids:string[])=>apiPatch<AccountPreferences>('/account/preferences',{quick_action_ids})
 export const updatePreferredLanguage=(preferred_language:'ar'|'en')=>apiPatch<{preferred_language:'ar'|'en'}>('/account/preferences/language',{preferred_language})
+export type UiPreferences={theme:'light'|'dark'|null;preferred_language:'ar'|'en';positions_table_columns:string[]|null}
+export const getUiPreferences=()=>apiGet<UiPreferences>('/account/preferences/ui')
+export const updateUiPreferences=(preferences:Partial<UiPreferences>)=>apiPatch<UiPreferences>('/account/preferences/ui',preferences)
 export type ReadNotificationPreferences={read_notification_ids:string[]}
 export const getReadNotificationIds=()=>apiGet<ReadNotificationPreferences>('/account/preferences/notifications/read')
 export const markNotificationsRead=(notification_ids:string[])=>apiPost<ReadNotificationPreferences>('/account/preferences/notifications/read',{notification_ids})

@@ -17,6 +17,7 @@ import FairValueEditor from '../investing/FairValueEditor'
 import { useLanguage } from '../../context/LanguageContext'
 import { securityDisplayName, securityDisplaySymbol } from '../../utils/securityName'
 import BrokerLogo from '../ui/BrokerLogo'
+import { getUiPreferences, updateUiPreferences } from '../../services/accountService'
 
 type Props = {
   portfolioId: number | 'consolidated'
@@ -62,18 +63,22 @@ export default function PositionsTable({
   const { t, language } = useLanguage()
   const [designOpen,setDesignOpen]=useState(false)
   const [collapsed,setCollapsed]=useState(false)
-  const [columns,setColumns]=useState<Column[]>(()=>{try{const saved=JSON.parse(localStorage.getItem('wealthos.positions.columns.v5')??'null');return Array.isArray(saved)?saved.slice(0,maxOptionalColumns):defaultColumns}catch{return defaultColumns}})
+  const [columns,setColumns]=useState<Column[]>(defaultColumns)
   function toggleColumn(column:Column){
     const next=columns.includes(column)
       ? columns.filter(item=>item!==column)
       : columns.length<maxOptionalColumns?[...columns,column]:columns
     if(next===columns)return
     setColumns(next)
-    localStorage.setItem('wealthos.positions.columns.v5',JSON.stringify(next))
     window.dispatchEvent(new CustomEvent('wealthos:positions-columns',{detail:next}))
+    void updateUiPreferences({positions_table_columns:next}).catch(()=>{
+      setColumns(columns)
+      window.dispatchEvent(new CustomEvent('wealthos:positions-columns',{detail:columns}))
+    })
   }
   const visible=(column:Column)=>columns.includes(column)
   useEffect(()=>{const sync=(event:Event)=>setColumns((event as CustomEvent<Column[]>).detail);window.addEventListener('wealthos:positions-columns',sync);return()=>window.removeEventListener('wealthos:positions-columns',sync)},[])
+  useEffect(()=>{let cancelled=false;getUiPreferences().then(async preferences=>{let saved=preferences.positions_table_columns?.filter((column):column is Column=>columnOptions.some(option=>option.id===column)).slice(0,maxOptionalColumns)??null;if(!saved?.length){try{const legacy=JSON.parse(localStorage.getItem('wealthos.positions.columns.v5')??'null');saved=Array.isArray(legacy)?legacy.filter((column):column is Column=>columnOptions.some(option=>option.id===column)).slice(0,maxOptionalColumns):defaultColumns}catch{saved=defaultColumns}await updateUiPreferences({positions_table_columns:saved})}if(cancelled)return;setColumns(saved);window.dispatchEvent(new CustomEvent('wealthos:positions-columns',{detail:saved}));localStorage.removeItem('wealthos.positions.columns.v5')}).catch(()=>{});return()=>{cancelled=true}},[])
 
   return (
     <Card title={brokerName?undefined:title??t('Positions')} titleNode={brokerName?<span className="positions-table__broker-title"><BrokerLogo name={brokerName}/><span className="positions-table__broker-copy"><span>{title}</span>{subtitle?<small>{subtitle}</small>:null}</span></span>:undefined} subtitle={brokerName?undefined:subtitle} className={`positions-table${collapsed?' is-collapsed':''}`} action={<div className="positions-table__actions"><button className="positions-table__collapse" type="button" onClick={()=>setCollapsed(value=>!value)} aria-expanded={!collapsed} aria-label={t(collapsed?'Expand portfolio':'Collapse portfolio')} title={t(collapsed?'Expand portfolio':'Collapse portfolio')}>{collapsed?<ChevronDown size={16}/>:<ChevronUp size={16}/>}</button><div className="positions-table__design"><button type="button" onClick={()=>setDesignOpen(value=>!value)}><Settings2 size={14}/>{t('View Design')}</button>{designOpen?<div>{columnOptions.map(column=>{const unavailable=!visible(column.id)&&columns.length>=maxOptionalColumns;return <label key={column.id} className={unavailable?'positions-table__design-disabled':undefined}><input type="checkbox" checked={visible(column.id)} disabled={unavailable} onChange={()=>toggleColumn(column.id)}/><span>{t(column.label)}</span></label>})}<small>{t('Display up to 9 columns')}</small></div>:null}</div></div>}>

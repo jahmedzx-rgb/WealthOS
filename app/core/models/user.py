@@ -28,6 +28,8 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC), nullable=False)
     quick_action_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     read_notification_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]", nullable=False)
+    theme: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    positions_table_columns: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     nationality: Mapped[str | None] = mapped_column(String(80), nullable=True)
     country_of_residence: Mapped[str | None] = mapped_column(String(80), nullable=True)
     tax_residence: Mapped[str | None] = mapped_column(String(80), nullable=True)
