@@ -124,17 +124,23 @@ class VerifiedFundDistributionProvider:
             DistributionEvent(date(2026, 10, 29), Decimal("0.2620"), "YieldMax official distribution schedule", date(2026, 10, 28), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 5), Decimal("0.2433"), "YieldMax official distribution schedule", date(2026, 11, 5), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 13), Decimal("0.2407"), "YieldMax official distribution schedule", date(2026, 11, 12), frequency="WEEKLY"),
+            DistributionEvent(date(2026, 11, 19), Decimal("0.2298"), "YieldMax official distribution schedule", date(2026, 11, 18), frequency="WEEKLY"),
+            DistributionEvent(date(2026, 11, 27), Decimal("0.2258"), "YieldMax official distribution schedule", date(2026, 11, 25), frequency="WEEKLY"),
         ),
         "FEPI": (
             DistributionEvent(date(2026, 10, 29), Decimal("0.1964"), "REX Shares official distribution schedule", date(2026, 10, 28), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 5), Decimal("0.1833"), "REX Shares official distribution schedule", date(2026, 11, 4), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 13), Decimal("0.1798"), "REX Shares official distribution schedule", date(2026, 11, 12), frequency="WEEKLY"),
+            DistributionEvent(date(2026, 11, 19), Decimal("0.1756"), "REX Shares official distribution schedule", date(2026, 11, 18), frequency="WEEKLY"),
+            DistributionEvent(date(2026, 11, 27), Decimal("0.1705"), "REX Shares official distribution schedule", date(2026, 11, 25), frequency="WEEKLY"),
         ),
         "QUSA": (
             DistributionEvent(date(2026, 10, 27), Decimal("0.20825"), "VistaShares official distribution schedule", date(2026, 10, 26), frequency="MONTHLY"),
+            DistributionEvent(date(2026, 11, 24), Decimal("0.19025"), "VistaShares official distribution schedule", date(2026, 11, 23), frequency="MONTHLY"),
         ),
         "IYRI": (
             DistributionEvent(date(2026, 10, 23), Decimal("0.4113"), "NEOS official distribution schedule", date(2026, 10, 21), frequency="MONTHLY"),
+            DistributionEvent(date(2026, 11, 20), Decimal("0.4260"), "NEOS official distribution schedule", date(2026, 11, 18), frequency="MONTHLY"),
         ),
     }
 
