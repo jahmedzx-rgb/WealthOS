@@ -42,7 +42,13 @@ class DistributionTrackingService:
             return position.quantity
         return sum((trade.quantity if trade.side.upper() == "BUY" else -trade.quantity for trade in trades), Decimal("0"))
 
-    def _settle_due_official_distributions(self) -> tuple[int, Decimal]:
+    def _settle_due_distributions(self) -> tuple[int, Decimal]:
+        """Temporarily treat every known due distribution as received.
+
+        The owner confirmed that all broker distributions through today were
+        received. SMS matching will replace this temporary confirmation policy.
+        Existing journal references keep this operation idempotent.
+        """
         today = date.today()
         cutoff = today - timedelta(days=365)
         rows = (self.db.query(DistributionAnnouncement, Security, Portfolio)
@@ -51,7 +57,7 @@ class DistributionTrackingService:
             .join(Entity, Entity.id == Portfolio.entity_id)
             .filter(DistributionAnnouncement.user_id == self.user_id,
                     DistributionAnnouncement.status != "RECEIVED",
-                    DistributionAnnouncement.payment_date < today,
+                    DistributionAnnouncement.payment_date <= today,
                     DistributionAnnouncement.payment_date >= cutoff)
             .all())
         resolver = AccountResolver(self.db)
@@ -59,8 +65,6 @@ class DistributionTrackingService:
         received = 0
         received_total = Decimal("0.00")
         for item, security, portfolio in rows:
-            if "official" not in item.source.casefold():
-                continue
             reference = f"{security.symbol}·distribution:{item.id}"
             existing = self.db.query(JournalEntry.id).filter(
                 JournalEntry.user_id == self.user_id,
@@ -150,7 +154,7 @@ class DistributionTrackingService:
         # SessionLocal disables autoflush. Persist newly discovered paid events
         # to the transaction before querying the due-payment settlement batch.
         self.db.flush()
-        received, received_amount = self._settle_due_official_distributions()
+        received, received_amount = self._settle_due_distributions()
         self.db.commit()
         return {"positions_checked": len(rows), "created": created, "updated": updated,
                 "received": received, "received_net_amount": received_amount,
