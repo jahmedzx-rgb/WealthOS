@@ -155,7 +155,9 @@ export default function AppRouter() {
     return () => window.clearTimeout(timer)
   }, [])
   useEffect(() => {
-    const key = 'wealthos:distribution-sync-next-at:v2'
+    // Bump the cadence key whenever the server-side settlement policy changes,
+    // so every signed-in browser performs one fresh sync after deployment.
+    const key = 'wealthos:distribution-sync-next-at:v3'
     const now = Date.now()
     try {
       if (Number(localStorage.getItem(key) ?? 0) > now) return
