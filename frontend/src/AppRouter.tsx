@@ -133,6 +133,22 @@ function RouteLoading() {
 
 export default function AppRouter() {
   useEffect(() => {
+    const warmCommonPages = () => {
+      void Promise.allSettled([
+        import('./pages/PortfolioDashboardPage'),
+        import('./pages/ModulePage'),
+        import('./pages/PositionsPage'),
+        import('./pages/AccountingRoutePage'),
+        import('./pages/LoansAccountingPage'),
+        import('./pages/PropertyPages'),
+        import('./pages/CashPage'),
+        import('./pages/AlternativeInvestmentsPage'),
+      ])
+    }
+    const timer = window.setTimeout(warmCommonPages, 2_500)
+    return () => window.clearTimeout(timer)
+  }, [])
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       ;['alinma-capital','alkhabeer-capital','alkhabeer-global','rajhi-capital','snb-capital'].forEach(name=>{const image=new Image();image.src=`/brokers/${name}.png?v=local-20260924`})
     }, 1_500)
