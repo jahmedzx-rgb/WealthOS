@@ -2,10 +2,10 @@ services:
   - type: web
     name: wealthos-web-beta
     runtime: docker
-    plan: starter
+    plan: free
     dockerfilePath: ./Dockerfile.web
     dockerContext: .
-    autoDeployTrigger: "off"
+    autoDeployTrigger: checksPass
     healthCheckPath: /ready
     preDeployCommand: python -m deploy.run_migrations
     maxShutdownDelaySeconds: 30

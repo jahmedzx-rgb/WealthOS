@@ -2,7 +2,7 @@ name: WealthOS Render deployment check
 
 on:
   push:
-    branches: [wealthos/railway-beta]
+    branches: [wealthos/render-beta]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
       COOKIE_SECURE: "true"
       WEB_MAX_USERS: "3"
       APP_VERSION: ci-test
-      MIGRATION_HEAD: a1b2c3d4e5f6
+      MIGRATION_HEAD: f0a64b8d3e72
       TRUSTED_HOSTS: wealthos-web-beta.onrender.com,127.0.0.1,localhost,testserver
       PORT: "10000"
     steps:

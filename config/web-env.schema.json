@@ -36,7 +36,7 @@
       "description": "Owner-approved Web Beta version; never historical Windows Beta 0.1.0."
     },
     "MIGRATION_HEAD": {
-      "const": "a1b2c3d4e5f6"
+      "const": "f0a64b8d3e72"
     },
     "WEB_SESSION_HOURS": {
       "const": "12"
