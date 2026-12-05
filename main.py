@@ -34,17 +34,23 @@ _configure_utf8_console()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from app.investing.services.distribution_sync_scheduler import distribution_sync_loop
     from app.investing.services.month_end_snapshot_scheduler import month_end_snapshot_loop
 
-    task = asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots")
+    tasks = [
+        asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
+        asyncio.create_task(distribution_sync_loop(), name="distribution-sync"),
+    ]
     try:
         yield
     finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
