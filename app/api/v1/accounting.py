@@ -96,6 +96,8 @@ from app.accounting.models.month_close import MonthClose
 from app.accounting.models.bank_card import BankCard
 from app.accounting.schemas.bank_card import BankCardRequest
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.investing.models.distribution_announcement import DistributionAnnouncement
+from app.investing.services.exchange_rate_service import ExchangeRateService
 
 
 router = APIRouter(
@@ -488,6 +490,8 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
     entries = db.query(JournalEntry).filter(JournalEntry.user_id == user.id).order_by(JournalEntry.transaction_date.desc(), JournalEntry.id.desc()).all()
     cards = {card.id: card for card in db.query(CreditCardAccount).filter(CreditCardAccount.user_id == user.id).all()}
     result = []
+    distribution_currencies = {item.id: item.currency_code for item in db.query(DistributionAnnouncement).filter(DistributionAnnouncement.user_id == user.id).all()}
+    rates = ExchangeRateService()
     for entry in entries:
         rows = db.query(JournalLine, Account).join(Account, JournalLine.account_id == Account.id).filter(JournalLine.journal_entry_id == entry.id).order_by(JournalLine.id).all()
         card_detail = None
@@ -501,7 +505,17 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
                 pass
         lines = [{"id": line.id, "account_code": account.code, "account_name": account.name, "account_detail": card_detail if account.code == 2110 else None, "debit": line.debit, "credit": line.credit} for line, account in rows]
         edits = db.query(JournalEntryDescriptionAudit).filter(JournalEntryDescriptionAudit.journal_entry_id == entry.id, JournalEntryDescriptionAudit.user_id == user.id).order_by(JournalEntryDescriptionAudit.changed_at.desc(), JournalEntryDescriptionAudit.id.desc()).all()
-        result.append({"id": entry.id, "transaction_date": entry.transaction_date, "description": entry.description, "related_reference": entry.related_reference, "created_at": entry.created_at, "description_edits": [{"id": edit.id, "previous_description": edit.previous_description, "new_description": edit.new_description, "changed_at": edit.changed_at} for edit in edits], "lines": lines})
+        source_currency = None
+        if "·distribution:" in reference:
+            try:
+                source_currency = distribution_currencies.get(int(reference.split("·distribution:", 1)[1]))
+            except ValueError:
+                pass
+        rate = (rates.SAR_RATES[source_currency] / rates.SAR_RATES[user.base_currency_code]
+                if source_currency in rates.SAR_RATES and user.base_currency_code in rates.SAR_RATES else Decimal("1"))
+        result.append({"id": entry.id, "transaction_date": entry.transaction_date, "description": entry.description, "related_reference": entry.related_reference, "created_at": entry.created_at,
+                       "currency_code": source_currency or user.base_currency_code, "base_currency_code": user.base_currency_code, "exchange_rate": rate,
+                       "description_edits": [{"id": edit.id, "previous_description": edit.previous_description, "new_description": edit.new_description, "changed_at": edit.changed_at} for edit in edits], "lines": lines})
     return result
 
 

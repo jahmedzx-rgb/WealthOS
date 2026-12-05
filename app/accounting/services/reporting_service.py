@@ -1,12 +1,16 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.services.accounting_period import period_utc_bounds
+from app.core.models.user import User
+from app.investing.models.distribution_announcement import DistributionAnnouncement
+from app.investing.services.exchange_rate_service import ExchangeRateService
 
 
 class ReportingService:
@@ -18,6 +22,23 @@ class ReportingService:
     def __init__(self, db: Session, user_id: int):
         self.db = db
         self.user_id = user_id
+        inspector = inspect(db.get_bind())
+        user = db.query(User).filter(User.id == user_id).first() if inspector.has_table(User.__tablename__) else None
+        self.base_currency_code = user.base_currency_code if user else "SAR"
+        self.distribution_currencies = ({item.id: item.currency_code for item in db.query(DistributionAnnouncement).filter(DistributionAnnouncement.user_id == user_id).all()}
+                                        if inspector.has_table(DistributionAnnouncement.__tablename__) else {})
+        self.exchange_rates = ExchangeRateService()
+
+    def _amount(self, value: Decimal, entry: JournalEntry) -> Decimal:
+        reference = entry.related_reference or ""
+        marker = "·distribution:"
+        if marker not in reference:
+            return value
+        try:
+            source = self.distribution_currencies.get(int(reference.split(marker, 1)[1]))
+        except ValueError:
+            source = None
+        return self.exchange_rates.convert(value, source, self.base_currency_code) if source and source != self.base_currency_code else value
 
     def get(self, report_type: str, start_date: date, end_date: date) -> dict:
         if start_date > end_date:
@@ -46,7 +67,7 @@ class ReportingService:
                 account_name = account.name.strip().casefold()
                 if account_name not in account_names and (account.code != legacy_code or account_name in conflicting_names):
                     continue
-                value = (line.credit or 0) - (line.debit or 0)
+                value = self._amount((line.credit or 0) - (line.debit or 0), entry)
                 if value == 0:
                     continue
                 total += value
@@ -97,7 +118,7 @@ class ReportingService:
                 legacy_bank_opening = entry.related_reference.startswith("bank-account:") and entry.description.startswith("Opening balance ·") if entry.related_reference else False
                 if entry.related_reference and entry.related_reference.startswith(("opening-bank-account:", "opening-cash", "opening-inheritance:")) or legacy_bank_opening:
                     continue
-                entry_changes[entry.id] = entry_changes.get(entry.id, Decimal("0")) + (line.debit or 0) - (line.credit or 0)
+                entry_changes[entry.id] = entry_changes.get(entry.id, Decimal("0")) + self._amount((line.debit or 0) - (line.credit or 0), entry)
             sections = {"Operating": Decimal("0"), "Investing": Decimal("0"), "Financing": Decimal("0")}
             detail_rows: list[dict] = []
             for entry_id, value in sorted(entry_changes.items(), key=lambda item: (entry_rows[item[0]][0][2].transaction_date, item[0])):
@@ -140,7 +161,7 @@ class ReportingService:
         for line, account, entry in source_rows:
             if account.account_type not in account_types:
                 continue
-            movement = (line.debit or 0) - (line.credit or 0)
+            movement = self._amount((line.debit or 0) - (line.credit or 0), entry)
             if account.account_type in {"LIABILITY", "REVENUE"}:
                 movement = -movement
             balances[account.id] = balances.get(account.id, Decimal("0")) + movement

@@ -111,7 +111,7 @@ export const closeMonth=(year:number,month:number)=>apiPost<MonthCloseRecord>('/
 export const reopenMonth=(id:number,reason:string)=>apiPost<MonthCloseRecord>(`/accounting/month-closes/${id}/reopen`,{reason})
 export type JournalLine = {id:number;account_code:number;account_name:string;account_detail?:string|null;debit:number;credit:number}
 export type JournalDescriptionEdit = {id:number;previous_description:string;new_description:string;changed_at:string}
-export type JournalEntry = {id:number;transaction_date:string;description:string;related_reference:string|null;created_at:string;description_edits:JournalDescriptionEdit[];lines:JournalLine[]}
+export type JournalEntry = {id:number;transaction_date:string;description:string;related_reference:string|null;created_at:string;currency_code:string;base_currency_code:string;exchange_rate:number;description_edits:JournalDescriptionEdit[];lines:JournalLine[]}
 export const getJournalEntries = () => apiGet<JournalEntry[]>('/accounting/journal-entries')
 export const updateJournalEntryDescription = (id:number,description:string) => apiPatch<{id:number;description:string;description_edit:JournalDescriptionEdit}>(`/accounting/journal-entries/${id}/description`,{description})
 export type PostingAccount = { id:number; code:number; name:string; account_type:'ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE'; is_cash_account:boolean }

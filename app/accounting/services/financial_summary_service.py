@@ -21,6 +21,8 @@ from app.investing.models.distribution_announcement import DistributionAnnouncem
 from app.investing.models.position import Position
 from app.investing.models.security import Security
 from app.core.models.entity import Entity
+from app.core.models.user import User
+from app.investing.services.exchange_rate_service import ExchangeRateService
 
 
 class FinancialSummaryService:
@@ -29,6 +31,28 @@ class FinancialSummaryService:
     def __init__(self, db: Session, user_id: int):
         self.db = db
         self.user_id = user_id
+        inspector = inspect(self.db.get_bind())
+        user = self.db.query(User).filter(User.id == user_id).first() if inspector.has_table(User.__tablename__) else None
+        self.base_currency_code = user.base_currency_code if user else "SAR"
+        self.exchange_rates = ExchangeRateService()
+
+    @staticmethod
+    def _distribution_currency(reference: str, metadata: dict[int, tuple[int, str]]) -> str | None:
+        marker = "·distribution:"
+        if marker not in reference:
+            return None
+        try:
+            item = metadata.get(int(reference.split(marker, 1)[1]))
+        except ValueError:
+            return None
+        return item[1] if item else None
+
+    def _accounting_amount(self, amount: Decimal, reference: str,
+                           metadata: dict[int, tuple[int, str]]) -> Decimal:
+        source_currency = self._distribution_currency(reference, metadata)
+        if not source_currency or source_currency == self.base_currency_code:
+            return amount
+        return self.exchange_rates.convert(amount, source_currency, self.base_currency_code)
 
     @staticmethod
     def _deposit_return_status(reference: str, deposit_statuses: dict[int, str]) -> str | None:
@@ -102,7 +126,10 @@ class FinancialSummaryService:
             except ValueError:
                 announcement = None
             if announcement:
-                return announcement[1]
+                # Distribution journals are consolidated in the user's base
+                # currency. The source currency remains available on the
+                # announcement and in the journal detail response.
+                return self.base_currency_code
         prefix_symbol = reference.split("·", 1)[0].strip().upper()
         if prefix_symbol in security_currencies:
             return security_currencies[prefix_symbol]
@@ -132,6 +159,7 @@ class FinancialSummaryService:
             .filter(JournalEntry.user_id == self.user_id, JournalEntry.transaction_date >= start, JournalEntry.transaction_date < end)
             .all()
         )
+        distribution_activity_metadata, security_currencies = self._distribution_activity_metadata()
         entries = {entry.id: entry for _, _, entry in rows}
         cash_changes: dict[int, Decimal] = {}
         asset_changes: dict[int, Decimal] = {}
@@ -139,8 +167,9 @@ class FinancialSummaryService:
         expense_changes: dict[int, Decimal] = {}
         entry_debits: dict[int, Decimal] = {}
         for line, account, entry in rows:
-            debit = line.debit or Decimal("0.00")
-            credit = line.credit or Decimal("0.00")
+            reference = entry.related_reference or ""
+            debit = self._accounting_amount(line.debit or Decimal("0.00"), reference, distribution_activity_metadata)
+            credit = self._accounting_amount(line.credit or Decimal("0.00"), reference, distribution_activity_metadata)
             entry_debits[entry.id] = entry_debits.get(entry.id, Decimal("0.00")) + debit
             if account.account_type == "ASSET" and account.name in self.CASH_ACCOUNT_NAMES:
                 cash_changes[entry.id] = cash_changes.get(entry.id, Decimal("0.00")) + debit - credit
@@ -154,7 +183,6 @@ class FinancialSummaryService:
         cards = {card.id: card for card in self.db.query(CreditCardAccount).filter(CreditCardAccount.user_id == self.user_id).all()}
         deposit_statuses = {deposit.id: deposit.status for deposit in self.db.query(Deposit).filter(Deposit.user_id == self.user_id).all()}
         portfolio_currencies = self._portfolio_currencies()
-        distribution_activity_metadata, security_currencies = self._distribution_activity_metadata()
         activity = []
         for entry in sorted(entries.values(), key=lambda item: (item.transaction_date, item.id), reverse=True):
             reference = entry.related_reference or ""
@@ -233,8 +261,11 @@ class FinancialSummaryService:
         realized_price_return_by_portfolio: dict[str, Decimal] = {}
 
         for line, account, entry in rows:
-            debit = line.debit or Decimal("0.00")
-            credit = line.credit or Decimal("0.00")
+            reference = entry.related_reference or ""
+            source_debit = line.debit or Decimal("0.00")
+            source_credit = line.credit or Decimal("0.00")
+            debit = self._accounting_amount(source_debit, reference, distribution_metadata)
+            credit = self._accounting_amount(source_credit, reference, distribution_metadata)
             entry_debits[entry.id] = entry_debits.get(entry.id, Decimal("0.00")) + debit
             accounts[account.id] = account
             if account.account_type == "ASSET":
@@ -253,7 +284,6 @@ class FinancialSummaryService:
                 if account.name.strip().casefold() in {"dividend income", "investment distributions", "distribution income"}:
                     investment_distributions_total += movement
                     reference_symbol = (entry.related_reference or "").split("·", 1)[0].strip().upper()
-                    reference = entry.related_reference or ""
                     distribution_symbol = reference_symbol if reference_symbol in distribution_security_metadata else next((
                         symbol for symbol in distribution_security_metadata
                         if len(symbol) >= 2 and re.search(rf"(?<![A-Z0-9]){re.escape(symbol)}(?![A-Z0-9])", f"{reference} {entry.description or ''}".upper())
@@ -283,13 +313,14 @@ class FinancialSummaryService:
                             elif len(matching_portfolios) == 1:
                                 distribution_portfolio_id = matching_portfolios[0]
                     if distribution_currency:
-                        investment_distributions_by_currency[distribution_currency] = investment_distributions_by_currency.get(distribution_currency, Decimal("0.00")) + movement
+                        source_movement = source_credit - source_debit
+                        investment_distributions_by_currency[distribution_currency] = investment_distributions_by_currency.get(distribution_currency, Decimal("0.00")) + source_movement
                         symbol_totals = investment_distributions_by_symbol_currency.setdefault(distribution_symbol, {})
-                        symbol_totals[distribution_currency] = symbol_totals.get(distribution_currency, Decimal("0.00")) + movement
+                        symbol_totals[distribution_currency] = symbol_totals.get(distribution_currency, Decimal("0.00")) + source_movement
                         if distribution_portfolio_id is not None:
                             portfolio_key = str(distribution_portfolio_id)
                             currency_totals = investment_distributions_by_portfolio_currency.setdefault(portfolio_key, {})
-                            currency_totals[distribution_currency] = currency_totals.get(distribution_currency, Decimal("0.00")) + movement
+                            currency_totals[distribution_currency] = currency_totals.get(distribution_currency, Decimal("0.00")) + source_movement
                 reference_parts = (entry.related_reference or "").split(":")
                 if account.code == 4600 and len(reference_parts) >= 2 and reference_parts[0] == "portfolio":
                     portfolio_key = reference_parts[1]
