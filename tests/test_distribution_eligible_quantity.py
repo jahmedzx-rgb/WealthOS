@@ -3,6 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
+from app.core.settings import settings
 
 
 class FakeQuery:
@@ -58,3 +59,11 @@ def test_iyri_gross_tax_and_net_use_native_usd_before_sar_display_conversion():
     assert tax == Decimal("0.38")
     assert net == Decimal("0.90")
     assert net * Decimal("3.75") == Decimal("3.3750")
+
+
+def test_private_confirmed_receipt_override_parser(monkeypatch):
+    monkeypatch.setattr(settings, "DISTRIBUTION_RECEIPT_OVERRIDES", "33:3:1.28,bad,44:0:2")
+
+    assert DistributionTrackingService._confirmed_receipts() == {
+        33: (Decimal("3"), Decimal("1.28")),
+    }

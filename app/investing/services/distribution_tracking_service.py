@@ -26,6 +26,7 @@ from app.investing.services.distribution_provider import (
 
 
 CENT = Decimal("0.01")
+CONFIRMED_RECEIPT_SOURCE = "Owner-confirmed broker receipt"
 
 
 class DistributionTrackingService:
@@ -58,6 +59,24 @@ class DistributionTrackingService:
         tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
         return gross, tax, gross - tax
 
+    @staticmethod
+    def _confirmed_receipts() -> dict[int, tuple[Decimal, Decimal]]:
+        """Read private receipt corrections from the hosted environment only."""
+        receipts: dict[int, tuple[Decimal, Decimal]] = {}
+        for value in settings.DISTRIBUTION_RECEIPT_OVERRIDES.split(","):
+            parts = value.strip().split(":")
+            if len(parts) != 3:
+                continue
+            try:
+                announcement_id = int(parts[0])
+                quantity = Decimal(parts[1])
+                gross = Decimal(parts[2]).quantize(CENT, rounding=ROUND_HALF_UP)
+            except (ValueError, ArithmeticError):
+                continue
+            if announcement_id > 0 and quantity > 0 and gross > 0:
+                receipts[announcement_id] = (quantity, gross)
+        return receipts
+
     def _refresh_known_announcement_amounts(self) -> int:
         """Recalculate every stored stock/fund distribution from its record-date holding.
 
@@ -71,13 +90,21 @@ class DistributionTrackingService:
                   & (Position.security_id == DistributionAnnouncement.security_id))
             .filter(DistributionAnnouncement.user_id == self.user_id)
             .all())
+        confirmed_receipts = self._confirmed_receipts()
         recalculated = 0
         for item, position in rows:
-            quantity = max(Decimal("0"), self._eligible_quantity(position, item.eligibility_date))
+            confirmed = confirmed_receipts.get(item.id)
+            quantity = (confirmed[0] if confirmed is not None
+                        else max(Decimal("0"), self._eligible_quantity(position, item.eligibility_date)))
             tax_rate = Decimal(item.withholding_tax_rate or 0)
-            gross, tax, net = self._distribution_amounts(
-                quantity, Decimal(item.amount_per_unit), tax_rate,
-            )
+            if confirmed is not None:
+                gross = confirmed[1]
+                tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+                net = gross - tax
+            else:
+                gross, tax, net = self._distribution_amounts(
+                    quantity, Decimal(item.amount_per_unit), tax_rate,
+                )
             before = (
                 Decimal(item.eligible_quantity), Decimal(item.expected_gross_amount),
                 Decimal(item.expected_tax_amount), Decimal(item.expected_net_amount),
@@ -89,6 +116,8 @@ class DistributionTrackingService:
                 item.expected_tax_amount = tax
                 item.expected_net_amount = net
                 recalculated += 1
+            if confirmed is not None and CONFIRMED_RECEIPT_SOURCE not in item.source:
+                item.source = f"{item.source} · {CONFIRMED_RECEIPT_SOURCE}"[:160]
         return recalculated
 
     def _reconcile_existing_distribution(self, entry: JournalEntry, portfolio: Portfolio,

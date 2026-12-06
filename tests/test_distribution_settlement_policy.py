@@ -25,3 +25,8 @@ def test_all_known_stock_and_fund_events_are_recalculated_not_only_provider_resu
     assert "_refresh_known_announcement_amounts" in SOURCE
     assert "recalculated = self._refresh_known_announcement_amounts()" in SOURCE
     assert "Position.quantity >= 0" in SOURCE
+
+
+def test_confirmed_broker_receipt_is_loaded_privately_not_committed_as_financial_data():
+    assert "settings.DISTRIBUTION_RECEIPT_OVERRIDES" in SOURCE
+    assert "Owner-confirmed broker receipt" in SOURCE
