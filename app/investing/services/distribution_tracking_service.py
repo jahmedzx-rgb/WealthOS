@@ -4,6 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy.orm import Session
 
 from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
@@ -33,16 +34,101 @@ class DistributionTrackingService:
         self.user_id = user_id
 
     def _eligible_quantity(self, position: Position, eligibility_date: date) -> Decimal:
-        trades = self.db.query(Trade).filter(
+        # Reconstruct the record-date holding from the current position by
+        # reversing only trades that happened after that date. Summing trade
+        # history loses opening-balance units whenever a later trade exists.
+        later_trades = self.db.query(Trade).filter(
             Trade.portfolio_id == position.portfolio_id,
             Trade.security_id == position.security_id,
-            Trade.trade_date < datetime.combine(eligibility_date, datetime.max.time()),
+            Trade.trade_date >= datetime.combine(eligibility_date + timedelta(days=1), time.min),
         ).all()
-        if not trades:
-            return position.quantity
-        return sum((trade.quantity if trade.side.upper() == "BUY" else -trade.quantity for trade in trades), Decimal("0"))
+        return self._quantity_before_later_trades(Decimal(position.quantity), later_trades)
 
-    def _settle_due_distributions(self) -> tuple[int, Decimal]:
+    @staticmethod
+    def _quantity_before_later_trades(current_quantity: Decimal, later_trades: list[Trade]) -> Decimal:
+        quantity = current_quantity
+        for trade in later_trades:
+            quantity += -Decimal(trade.quantity) if trade.side.upper() == "BUY" else Decimal(trade.quantity)
+        return quantity
+
+    @staticmethod
+    def _distribution_amounts(quantity: Decimal, amount_per_unit: Decimal,
+                              tax_rate: Decimal) -> tuple[Decimal, Decimal, Decimal]:
+        gross = (quantity * amount_per_unit).quantize(CENT, rounding=ROUND_HALF_UP)
+        tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+        return gross, tax, gross - tax
+
+    def _refresh_known_announcement_amounts(self) -> int:
+        """Recalculate every stored stock/fund distribution from its record-date holding.
+
+        This is intentionally independent of the current provider response so an
+        older announcement is repaired even after it disappears from a market
+        feed. The tax rate recorded on the event is retained as its audit rule.
+        """
+        rows = (self.db.query(DistributionAnnouncement, Position)
+            .join(Position,
+                  (Position.portfolio_id == DistributionAnnouncement.portfolio_id)
+                  & (Position.security_id == DistributionAnnouncement.security_id))
+            .filter(DistributionAnnouncement.user_id == self.user_id)
+            .all())
+        recalculated = 0
+        for item, position in rows:
+            quantity = max(Decimal("0"), self._eligible_quantity(position, item.eligibility_date))
+            tax_rate = Decimal(item.withholding_tax_rate or 0)
+            gross, tax, net = self._distribution_amounts(
+                quantity, Decimal(item.amount_per_unit), tax_rate,
+            )
+            before = (
+                Decimal(item.eligible_quantity), Decimal(item.expected_gross_amount),
+                Decimal(item.expected_tax_amount), Decimal(item.expected_net_amount),
+            )
+            after = (quantity, gross, tax, net)
+            if before != after:
+                item.eligible_quantity = quantity
+                item.expected_gross_amount = gross
+                item.expected_tax_amount = tax
+                item.expected_net_amount = net
+                recalculated += 1
+        return recalculated
+
+    def _reconcile_existing_distribution(self, entry: JournalEntry, portfolio: Portfolio,
+                                         gross: Decimal, tax: Decimal, net: Decimal,
+                                         resolver: AccountResolver) -> bool:
+        """Correct an auto-posted distribution after quantity/tax recalculation."""
+        cash_account = resolver.get_brokerage_cash_account()
+        dividend_account = resolver.get_dividend_income_account()
+        tax_account = resolver.get_by_name("Taxes", fallback_code=5800)
+        lines = {line.account_id: line for line in self.db.query(JournalLine).filter(
+            JournalLine.journal_entry_id == entry.id,
+        ).all()}
+        old_net = Decimal(lines[cash_account.id].debit) if cash_account.id in lines else Decimal("0.00")
+        changed = old_net != net
+
+        def set_line(account_id: int, debit: Decimal, credit: Decimal) -> None:
+            nonlocal changed
+            line = lines.get(account_id)
+            if debit == 0 and credit == 0:
+                if line is not None:
+                    self.db.delete(line)
+                    changed = True
+                return
+            if line is None:
+                self.db.add(JournalLine(journal_entry_id=entry.id, account_id=account_id, debit=debit, credit=credit))
+                changed = True
+                return
+            if Decimal(line.debit) != debit or Decimal(line.credit) != credit:
+                line.debit = debit
+                line.credit = credit
+                changed = True
+
+        set_line(cash_account.id, net, Decimal("0.00"))
+        set_line(tax_account.id, tax, Decimal("0.00"))
+        set_line(dividend_account.id, Decimal("0.00"), gross)
+        if old_net != net:
+            portfolio.cash_balance += net - old_net
+        return changed
+
+    def _settle_due_distributions(self) -> tuple[int, int, Decimal]:
         """Temporarily treat every known due distribution as received.
 
         The owner confirmed that all broker distributions through today were
@@ -56,27 +142,29 @@ class DistributionTrackingService:
             .join(Portfolio, Portfolio.id == DistributionAnnouncement.portfolio_id)
             .join(Entity, Entity.id == Portfolio.entity_id)
             .filter(DistributionAnnouncement.user_id == self.user_id,
-                    DistributionAnnouncement.status != "RECEIVED",
                     DistributionAnnouncement.payment_date <= today,
                     DistributionAnnouncement.payment_date >= cutoff)
             .all())
         resolver = AccountResolver(self.db)
         ledger = LedgerService(self.db)
         received = 0
+        repaired = 0
         received_total = Decimal("0.00")
         for item, security, portfolio in rows:
             reference = f"{security.symbol}·distribution:{item.id}"
-            existing = self.db.query(JournalEntry.id).filter(
+            existing = self.db.query(JournalEntry).filter(
                 JournalEntry.user_id == self.user_id,
                 JournalEntry.related_reference == reference,
             ).first()
-            if existing:
-                item.status = "RECEIVED"
-                continue
             gross = Decimal(item.expected_gross_amount or 0).quantize(CENT, rounding=ROUND_HALF_UP)
             tax = Decimal(item.expected_tax_amount or 0).quantize(CENT, rounding=ROUND_HALF_UP)
             net = Decimal(item.expected_net_amount if item.expected_net_amount is not None else gross - tax).quantize(CENT, rounding=ROUND_HALF_UP)
             if gross <= 0 or net < 0 or gross != net + tax:
+                continue
+            if existing:
+                if self._reconcile_existing_distribution(existing, portfolio, gross, tax, net, resolver):
+                    repaired += 1
+                item.status = "RECEIVED"
                 continue
             cash_account = resolver.get_brokerage_cash_account()
             dividend_account = resolver.get_dividend_income_account()
@@ -96,7 +184,7 @@ class DistributionTrackingService:
             )
             received += 1
             received_total += net
-        return received, received_total
+        return received, repaired, received_total
 
     def sync(self, symbol: str | None = None) -> dict:
         user = self.db.query(User).filter(User.id == self.user_id).one()
@@ -105,7 +193,7 @@ class DistributionTrackingService:
             .join(Portfolio, Portfolio.id == Position.portfolio_id)
             .outerjoin(Broker, Broker.id == Portfolio.broker_id)
             .join(Entity, Entity.id == Portfolio.entity_id)
-            .filter(Entity.user_id == self.user_id, Position.quantity > 0, Security.security_type.in_(["STOCK", "ETF", "REIT", "MUTUAL_FUND"])))
+            .filter(Entity.user_id == self.user_id, Position.quantity >= 0, Security.security_type.in_(["STOCK", "ETF", "REIT", "MUTUAL_FUND"])))
         if symbol:
             query = query.filter(Security.symbol == symbol.upper())
         rows = query.all()
@@ -125,10 +213,8 @@ class DistributionTrackingService:
                 quantity = max(Decimal("0"), self._eligible_quantity(position, eligibility))
                 if quantity <= 0:
                     continue
-                gross = (quantity * event.amount_per_unit).quantize(CENT, rounding=ROUND_HALF_UP)
                 tax_rate = Decimal(str(broker.dividend_withholding_tax_rate if broker and broker.dividend_withholding_tax_rate is not None else user.default_dividend_withholding_tax_rate or 0))
-                tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
-                net = gross - tax
+                gross, tax, net = self._distribution_amounts(quantity, event.amount_per_unit, tax_rate)
                 fingerprint = f"{portfolio.id}:{security.id}:{eligibility.isoformat()}:{event.distribution_date.isoformat()}:{event.amount_per_unit.normalize()}"
                 item = self.db.query(DistributionAnnouncement).filter_by(user_id=self.user_id, fingerprint=fingerprint).one_or_none()
                 if item is None:
@@ -151,13 +237,17 @@ class DistributionTrackingService:
                 if item.status != "RECEIVED":
                     item.status = "AWAITING_RECEIPT" if event.distribution_date <= date.today() else "ANNOUNCED"
                 item.last_checked_at = datetime.now(UTC)
+        # Revisit all known events, including events no longer returned by a
+        # provider and holdings sold after their record date.
+        recalculated = self._refresh_known_announcement_amounts()
         # SessionLocal disables autoflush. Persist newly discovered paid events
         # to the transaction before querying the due-payment settlement batch.
         self.db.flush()
-        received, received_amount = self._settle_due_distributions()
+        received, repaired, received_amount = self._settle_due_distributions()
         self.db.commit()
         return {"positions_checked": len(rows), "created": created, "updated": updated,
-                "received": received, "received_net_amount": received_amount,
+                "recalculated": recalculated, "received": received, "repaired": repaired,
+                "received_net_amount": received_amount,
                 "sources_checked": checked}
 
     def list(self, days: int = 730, include_received: bool = True) -> list[dict]:
