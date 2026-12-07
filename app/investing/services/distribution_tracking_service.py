@@ -59,24 +59,6 @@ class DistributionTrackingService:
         tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
         return gross, tax, gross - tax
 
-    @staticmethod
-    def _confirmed_receipts() -> dict[int, tuple[Decimal, Decimal]]:
-        """Read private receipt corrections from the hosted environment only."""
-        receipts: dict[int, tuple[Decimal, Decimal]] = {}
-        for value in settings.DISTRIBUTION_RECEIPT_OVERRIDES.split(","):
-            parts = value.strip().split(":")
-            if len(parts) != 3:
-                continue
-            try:
-                announcement_id = int(parts[0])
-                quantity = Decimal(parts[1])
-                gross = Decimal(parts[2]).quantize(CENT, rounding=ROUND_HALF_UP)
-            except (ValueError, ArithmeticError):
-                continue
-            if announcement_id > 0 and quantity > 0 and gross > 0:
-                receipts[announcement_id] = (quantity, gross)
-        return receipts
-
     def _refresh_known_announcement_amounts(self) -> int:
         """Recalculate every stored stock/fund distribution from its record-date holding.
 
@@ -90,15 +72,14 @@ class DistributionTrackingService:
                   & (Position.security_id == DistributionAnnouncement.security_id))
             .filter(DistributionAnnouncement.user_id == self.user_id)
             .all())
-        confirmed_receipts = self._confirmed_receipts()
         recalculated = 0
         for item, position in rows:
-            confirmed = confirmed_receipts.get(item.id)
-            quantity = (confirmed[0] if confirmed is not None
+            confirmed = CONFIRMED_RECEIPT_SOURCE in item.source
+            quantity = (Decimal(item.eligible_quantity) if confirmed
                         else max(Decimal("0"), self._eligible_quantity(position, item.eligibility_date)))
             tax_rate = Decimal(item.withholding_tax_rate or 0)
-            if confirmed is not None:
-                gross = confirmed[1]
+            if confirmed:
+                gross = Decimal(item.expected_gross_amount)
                 tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
                 net = gross - tax
             else:
@@ -116,9 +97,36 @@ class DistributionTrackingService:
                 item.expected_tax_amount = tax
                 item.expected_net_amount = net
                 recalculated += 1
-            if confirmed is not None and CONFIRMED_RECEIPT_SOURCE not in item.source:
-                item.source = f"{item.source} · {CONFIRMED_RECEIPT_SOURCE}"[:160]
         return recalculated
+
+    def confirm_receipt(self, announcement_id: int, quantity: Decimal, gross: Decimal) -> dict:
+        item = self.db.query(DistributionAnnouncement).filter(
+            DistributionAnnouncement.id == announcement_id,
+            DistributionAnnouncement.user_id == self.user_id,
+        ).one_or_none()
+        if item is None:
+            raise ValueError("Distribution announcement not found.")
+        gross = gross.quantize(CENT, rounding=ROUND_HALF_UP)
+        tax_rate = Decimal(item.withholding_tax_rate or 0)
+        tax = (gross * tax_rate / 100).quantize(CENT, rounding=ROUND_HALF_UP)
+        item.eligible_quantity = quantity
+        item.expected_gross_amount = gross
+        item.expected_tax_amount = tax
+        item.expected_net_amount = gross - tax
+        if CONFIRMED_RECEIPT_SOURCE not in item.source:
+            item.source = f"{item.source} · {CONFIRMED_RECEIPT_SOURCE}"[:160]
+        self.db.flush()
+        _, repaired, _ = self._settle_due_distributions()
+        self.db.commit()
+        return {
+            "announcement_id": item.id,
+            "eligible_quantity": item.eligible_quantity,
+            "gross_amount": item.expected_gross_amount,
+            "tax_amount": item.expected_tax_amount,
+            "net_amount": item.expected_net_amount,
+            "currency_code": item.currency_code,
+            "repaired": repaired,
+        }
 
     def _reconcile_existing_distribution(self, entry: JournalEntry, portfolio: Portfolio,
                                          gross: Decimal, tax: Decimal, net: Decimal,
@@ -251,18 +259,21 @@ class DistributionTrackingService:
                     self.db.add(item); created += 1
                 else:
                     updated += 1
+                receipt_confirmed = CONFIRMED_RECEIPT_SOURCE in (item.source or "")
                 item.announcement_date = min(date.today(), eligibility)
                 item.eligibility_date = eligibility
                 item.payment_date = event.distribution_date
                 item.amount_per_unit = event.amount_per_unit
-                item.eligible_quantity = quantity
-                item.expected_gross_amount = gross
-                item.withholding_tax_rate = tax_rate
-                item.expected_tax_amount = tax
-                item.expected_net_amount = net
+                if not receipt_confirmed:
+                    item.eligible_quantity = quantity
+                    item.expected_gross_amount = gross
+                    item.withholding_tax_rate = tax_rate
+                    item.expected_tax_amount = tax
+                    item.expected_net_amount = net
                 item.currency_code = security.currency_code
                 item.frequency = event.frequency
-                item.source = event.source
+                if not receipt_confirmed:
+                    item.source = event.source
                 if item.status != "RECEIVED":
                     item.status = "AWAITING_RECEIPT" if event.distribution_date <= date.today() else "ANNOUNCED"
                 item.last_checked_at = datetime.now(UTC)

@@ -19,10 +19,6 @@ class Settings(BaseSettings):
     MARKET_PRICE_REQUEST_TIMEOUT_SECONDS: float = 10.0
     MARKET_PRICE_REQUEST_INTERVAL_SECONDS: float = 1.1
     SAHMK_API_KEY: str | None = None
-    # Private hosted-only corrections, formatted as announcement_id:quantity:gross
-    # and separated by commas. Values belong in Render environment settings,
-    # never in source control.
-    DISTRIBUTION_RECEIPT_OVERRIDES: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -27,6 +27,7 @@ def test_all_known_stock_and_fund_events_are_recalculated_not_only_provider_resu
     assert "Position.quantity >= 0" in SOURCE
 
 
-def test_confirmed_broker_receipt_is_loaded_privately_not_committed_as_financial_data():
-    assert "settings.DISTRIBUTION_RECEIPT_OVERRIDES" in SOURCE
+def test_confirmed_broker_receipt_is_persisted_in_the_database_source_marker():
+    assert "def confirm_receipt" in SOURCE
     assert "Owner-confirmed broker receipt" in SOURCE
+    assert "if not receipt_confirmed" in SOURCE

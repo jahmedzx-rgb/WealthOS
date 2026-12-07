@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.settings import settings
@@ -56,6 +57,11 @@ router = APIRouter(
     prefix="/investing",
     tags=["Investing"],
 )
+
+
+class ConfirmDistributionReceiptRequest(BaseModel):
+    eligible_quantity: Decimal = Field(gt=0)
+    gross_amount: Decimal = Field(gt=0)
 
 
 @router.get("/securities/{security_id}/next-distribution")
@@ -193,6 +199,17 @@ def sync_distribution_announcements(symbol: str | None = None, db: Session = Dep
 @router.get("/distribution-announcements")
 def distribution_announcements(db: Session = Depends(get_db), user: User = Depends(current_user)):
     return DistributionTrackingService(db, user.id).list()
+
+
+@router.post("/distribution-announcements/{announcement_id}/confirm-receipt")
+def confirm_distribution_receipt(announcement_id: int, request: ConfirmDistributionReceiptRequest,
+                                 db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return DistributionTrackingService(db, user.id).confirm_receipt(
+            announcement_id, request.eligible_quantity, request.gross_amount,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @router.get("/brokers")
