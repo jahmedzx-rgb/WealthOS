@@ -113,6 +113,7 @@ export type JournalLine = {id:number;account_code:number;account_name:string;acc
 export type JournalDescriptionEdit = {id:number;previous_description:string;new_description:string;changed_at:string}
 export type JournalEntry = {id:number;transaction_date:string;description:string;related_reference:string|null;created_at:string;currency_code:string;base_currency_code:string;exchange_rate:number;description_edits:JournalDescriptionEdit[];lines:JournalLine[]}
 export const getJournalEntries = () => apiGet<JournalEntry[]>('/accounting/journal-entries')
+export const getJournalEntry = (id:number) => apiGet<JournalEntry>(`/accounting/journal-entries/${id}`)
 export const updateJournalEntryDescription = (id:number,description:string) => apiPatch<{id:number;description:string;description_edit:JournalDescriptionEdit}>(`/accounting/journal-entries/${id}/description`,{description})
 export type PostingAccount = { id:number; code:number; name:string; account_type:'ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE'; is_cash_account:boolean }
 export const getPostingAccounts = () => apiGet<PostingAccount[]>('/accounting/accounts')

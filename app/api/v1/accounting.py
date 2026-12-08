@@ -519,6 +519,50 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
     return result
 
 
+@router.get("/journal-entries/{entry_id}")
+def journal_entry(entry_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    entry = db.query(JournalEntry).filter(JournalEntry.id == entry_id, JournalEntry.user_id == user.id).first()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Transaction was not found.")
+    rows = (db.query(JournalLine, Account)
+            .join(Account, JournalLine.account_id == Account.id)
+            .filter(JournalLine.journal_entry_id == entry.id)
+            .order_by(JournalLine.id).all())
+    card_detail = None
+    reference = entry.related_reference or ""
+    if reference.startswith(("credit-card-expense:", "credit-card-cashback:", "credit-card-adjustment:", "credit-card:", "opening-credit-card:")):
+        try:
+            card = db.query(CreditCardAccount).filter(CreditCardAccount.id == int(reference.rsplit(":", 1)[1]), CreditCardAccount.user_id == user.id).first()
+            if card is not None:
+                card_detail = f"{card.issuer_bank} · {card.card_name} •• {card.last4}"
+        except ValueError:
+            pass
+    lines = [{"id": line.id, "account_code": account.code, "account_name": account.name,
+              "account_detail": card_detail if account.code == 2110 else None,
+              "debit": line.debit, "credit": line.credit} for line, account in rows]
+    edits = (db.query(JournalEntryDescriptionAudit)
+             .filter(JournalEntryDescriptionAudit.journal_entry_id == entry.id, JournalEntryDescriptionAudit.user_id == user.id)
+             .order_by(JournalEntryDescriptionAudit.changed_at.desc(), JournalEntryDescriptionAudit.id.desc()).all())
+    source_currency = None
+    if "·distribution:" in reference:
+        try:
+            announcement_id = int(reference.split("·distribution:", 1)[1])
+            announcement = db.query(DistributionAnnouncement).filter(DistributionAnnouncement.id == announcement_id, DistributionAnnouncement.user_id == user.id).first()
+            source_currency = announcement.currency_code if announcement else None
+        except ValueError:
+            pass
+    rates = ExchangeRateService()
+    rate = (rates.SAR_RATES[source_currency] / rates.SAR_RATES[user.base_currency_code]
+            if source_currency in rates.SAR_RATES and user.base_currency_code in rates.SAR_RATES else Decimal("1"))
+    return {"id": entry.id, "transaction_date": entry.transaction_date, "description": entry.description,
+            "related_reference": entry.related_reference, "created_at": entry.created_at,
+            "currency_code": source_currency or user.base_currency_code, "base_currency_code": user.base_currency_code,
+            "exchange_rate": rate,
+            "description_edits": [{"id": edit.id, "previous_description": edit.previous_description,
+                                   "new_description": edit.new_description, "changed_at": edit.changed_at} for edit in edits],
+            "lines": lines}
+
+
 class JournalEntryDescriptionUpdate(BaseModel):
     description: str = Field(min_length=3, max_length=255)
 
