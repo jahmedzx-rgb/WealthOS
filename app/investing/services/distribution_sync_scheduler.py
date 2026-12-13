@@ -45,6 +45,7 @@ def sync_active_users() -> None:
                     # are never selected again.
                     from app.api.v1.mobile_bridge import (
                         post_confirmed_distributions,
+                        refresh_incomplete_mobile_operations,
                         reparse_unlinked_mobile_messages,
                     )
                     reparsed = reparse_unlinked_mobile_messages(
@@ -53,6 +54,12 @@ def sync_active_users() -> None:
                         since=date(2026, 11, 1),
                         limit=5000,
                     ) if user is not None else {"checked": 0, "reparsed": 0}
+                    refreshed = refresh_incomplete_mobile_operations(
+                        db=db,
+                        user=user,
+                        since=date(2026, 11, 1),
+                        limit=5000,
+                    ) if user is not None else {"checked": 0, "refreshed": 0}
                     result = DistributionTrackingService(db, user_id).sync()
                     # Reconcile exact broker-SMS receipts after provider
                     # discovery. This runs on Render at startup and every six
@@ -62,8 +69,8 @@ def sync_active_users() -> None:
                         since=date(2026, 11, 1), db=db, user=user,
                     ) if user is not None else {"posted": 0, "skipped": 0}
                     logger.info(
-                        "Distribution synchronization completed for user %s: %s; SMS reparse: %s; SMS receipts: %s",
-                        user_id, result, reparsed, receipts,
+                        "Distribution synchronization completed for user %s: %s; SMS reparse: %s; incomplete SMS refresh: %s; SMS receipts: %s",
+                        user_id, result, reparsed, refreshed, receipts,
                     )
                 except Exception:
                     db.rollback()

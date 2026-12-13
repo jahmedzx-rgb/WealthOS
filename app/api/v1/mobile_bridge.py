@@ -317,6 +317,46 @@ def reparse_unlinked_mobile_messages(
             "remaining": len(rows) - len(parsed_rows), "batch_id": saved["id"]}
 
 
+def refresh_incomplete_mobile_operations(
+    *,
+    db: Session,
+    user: User,
+    since: date = date(2026, 11, 1),
+    until: date | None = None,
+    limit: int = 5000,
+) -> dict:
+    """Reparse pending mobile operations whose amount was previously unknown."""
+    query = (db.query(MobileMessage, ImportedOperation)
+        .join(ImportedOperation, ImportedOperation.id == MobileMessage.imported_operation_id)
+        .filter(
+            MobileMessage.user_id == user.id,
+            MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+            ImportedOperation.status == "PENDING",
+            ImportedOperation.amount.is_(None),
+        ))
+    if until is not None:
+        query = query.filter(
+            MobileMessage.received_at < datetime.combine(until + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+        )
+    rows = query.order_by(MobileMessage.received_at, MobileMessage.id).limit(limit).all()
+    refreshed = 0
+    for message, operation in rows:
+        parsed = parse_financial_message(message.sender, message.body, _aware(message.received_at))
+        if parsed is None or parsed.amount is None:
+            continue
+        operation.operation_type = parsed.operation_type
+        operation.description = parsed.description
+        operation.amount = parsed.amount
+        operation.currency = parsed.currency
+        operation.transaction_date = parsed.transaction_date
+        operation.card_last4 = parsed.card_last4
+        operation.confidence = parsed.confidence
+        operation.source_text = parsed.source_text
+        refreshed += 1
+    db.commit()
+    return {"checked": len(rows), "refreshed": refreshed, "remaining": len(rows) - refreshed}
+
+
 @router.post("/messages/reparse")
 def reparse_mobile_messages(
     limit: int = Query(default=500, ge=1, le=5000),
@@ -327,9 +367,13 @@ def reparse_mobile_messages(
 ):
     if until is not None and until < since:
         raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
-    return reparse_unlinked_mobile_messages(
+    restored = reparse_unlinked_mobile_messages(
         db=db, user=user, since=since, until=until, limit=limit,
     )
+    refreshed = refresh_incomplete_mobile_operations(
+        db=db, user=user, since=since, until=until, limit=limit,
+    )
+    return {**restored, "incomplete": refreshed}
 
 
 @router.post("/messages/batch")

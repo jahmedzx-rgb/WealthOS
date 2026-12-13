@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -39,6 +40,21 @@ def test_arabic_bank_message_is_parsed_without_otp_content():
     assert parsed.currency == "SAR"
     assert parsed.card_last4 == "7304"
     assert parse_financial_message("SNB", "رمز التحقق 1234 لا تشاركه", datetime.now(UTC)) is None
+
+
+def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance():
+    first = parse_financial_message(
+        "BSF",
+        "شراء SAR 65.00 برسوم العملية 0.00 من بطاقة ائتمانية 4881 والرصيد المتوفر SAR 1631.53",
+        datetime(2026, 12, 13, 21, 11, tzinfo=UTC),
+    )
+    second = parse_financial_message(
+        "BSF",
+        "شراء بقيمة SAR 208.50 برسوم 0.00 باستخدام بطاقة ائتمانية 4881 والمبلغ الإجمالي المستحق SAR 10776.97",
+        datetime(2026, 12, 13, 22, 26, tzinfo=UTC),
+    )
+    assert first is not None and first.amount == Decimal("65.00")
+    assert second is not None and second.amount == Decimal("208.50")
 
 
 def test_pairing_and_ingestion_create_one_review_operation_and_dedupe():
