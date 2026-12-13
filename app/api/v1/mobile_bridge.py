@@ -16,6 +16,10 @@ from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
 from app.document_imports.models import ImportedOperation
+from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.account_resolver import AccountResolver
+from app.accounting.services.ledger_service import LedgerService
 from app.core.models.entity import Entity
 from app.investing.models.distribution_announcement import DistributionAnnouncement
 from app.investing.models.portfolio import Portfolio
@@ -55,6 +59,14 @@ def _aware(value: datetime) -> datetime:
 
 
 def _serialize_device(device: MobileDevice) -> dict:
+    if accepted_inputs and any(
+        re.search(r"cash dividend|High-Yield payment", message.body, re.I)
+        for message, _, _ in accepted_messages
+    ):
+        first_date = min(received_at for _, received_at, _ in accepted_messages).date()
+        user = db.get(User, device.user_id)
+        if user is not None:
+            post_confirmed_distributions(since=first_date, db=db, user=user)
     return {
         "id": device.id,
         "public_id": device.public_id,
@@ -437,6 +449,51 @@ def post_confirmed_distributions(
     for message in rows:
         match = pattern.search(message.body)
         if match is None:
+            yield_match = re.search(r"High-Yield payment of\s+\$([0-9,.]+)", message.body, re.I)
+            if yield_match is None:
+                continue
+            portfolio = (db.query(Portfolio)
+                .join(Entity, Entity.id == Portfolio.entity_id)
+                .filter(Entity.user_id == user.id, Portfolio.name.ilike("%Abyan%"))
+                .order_by(Portfolio.id.desc())
+                .first())
+            if portfolio is None:
+                skipped += 1
+                results.append({"message_id": message.id, "status": "portfolio_not_found"})
+                continue
+            amount = Decimal(yield_match.group(1).replace(",", ""))
+            paid_on = (message.received_at + timedelta(hours=3)).date()
+            period_match = re.search(r"Your\s+([A-Za-z]+\s+\d{4})\s+High-Yield", message.body, re.I)
+            period_label = period_match.group(1) if period_match else paid_on.strftime("%B %Y")
+            period = (period_match.group(1).replace(" ", "-").lower()
+                      if period_match else paid_on.isoformat())
+            reference = f"portfolio:{portfolio.id}:high-yield:{period}"
+            entry = db.query(JournalEntry).filter(
+                JournalEntry.user_id == user.id,
+                JournalEntry.related_reference == reference,
+            ).first()
+            if entry is None:
+                accounts = AccountResolver(db)
+                entry = LedgerService(db).post(
+                    user_id=user.id,
+                    description=f"Abyan High-Yield payment · {period_label}",
+                    transaction_date=datetime.combine(paid_on, datetime.min.time(), tzinfo=UTC),
+                    lines=[
+                        JournalLineInput(account_id=accounts.get_brokerage_cash_account().id, debit=amount),
+                        JournalLineInput(account_id=accounts.get_dividend_income_account().id, credit=amount),
+                    ],
+                    related_reference=reference,
+                )
+                portfolio.cash_balance += amount
+            if message.imported_operation_id and (operation := db.get(ImportedOperation, message.imported_operation_id)):
+                operation.status = "CONFIRMED"
+                operation.posting_reference = reference
+                operation.matched_entity_type = "journal_entry"
+                operation.matched_entity_id = entry.id
+                operation.posted_at = datetime.now(UTC)
+            posted += 1
+            results.append({"message_id": message.id, "kind": "high_yield", "amount": amount,
+                            "date": paid_on, "reference": reference})
             continue
         gross = Decimal(match.group(1).replace(",", ""))
         symbol = match.group(2).upper().rstrip(".")
