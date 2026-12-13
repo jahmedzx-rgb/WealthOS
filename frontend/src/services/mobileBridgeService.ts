@@ -10,3 +10,4 @@ export const createMobilePairing=(senderAllowlist:string[])=>apiPost<MobilePairi
 export const updateMobileDeviceSenders=(id:number,senderAllowlist:string[])=>apiPatch<MobileDevice>(`/mobile/devices/${id}/senders`,{sender_allowlist:senderAllowlist})
 export const revokeMobileDevice=(id:number)=>apiDelete(`/mobile/devices/${id}`)
 export const importMobileMessageHistory=(messages:MobileHistoryMessage[])=>apiPost<MobileHistoryResult>('/mobile/messages/history',{messages,history_sync:true})
+export const postConfirmedMobileDistributions=(since='2026-11-01')=>apiPost<{posted:number;skipped:number}>(`/mobile/messages/post-confirmed-distributions?since=${encodeURIComponent(since)}`,{})

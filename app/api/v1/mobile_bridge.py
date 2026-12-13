@@ -1,6 +1,8 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 import hmac
+import re
 import secrets
 import uuid
 
@@ -13,6 +15,13 @@ from app.api.v1.document_imports import save_batch
 from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
+from app.document_imports.models import ImportedOperation
+from app.core.models.entity import Entity
+from app.investing.models.distribution_announcement import DistributionAnnouncement
+from app.investing.models.portfolio import Portfolio
+from app.investing.models.position import Position
+from app.investing.models.security import Security
+from app.investing.services.distribution_tracking_service import DistributionTrackingService
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
 from app.mobile_bridge.parser import parse_financial_message
 from app.mobile_bridge.schemas import DeviceSenderUpdate, MobileMessageBatch, PairingClaim, PairingCreate
@@ -407,3 +416,67 @@ def ingest_message_history(
         raise HTTPException(status_code=409, detail={"key": "mobile.no_active_device"})
     payload.history_sync = True
     return ingest_messages(payload=payload, db=db, device=device)
+
+
+@router.post("/messages/post-confirmed-distributions")
+def post_confirmed_distributions(
+    since: date = Query(default=date(2026, 11, 1)),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Post exact broker-SMS dividend receipts into the brokerage ledger."""
+    rows = (db.query(MobileMessage)
+        .filter(MobileMessage.user_id == user.id,
+                MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+                MobileMessage.sender.ilike("%Abyan Trade%"))
+        .order_by(MobileMessage.received_at, MobileMessage.id)
+        .all())
+    service = DistributionTrackingService(db, user.id)
+    posted, skipped, results = 0, 0, []
+    pattern = re.compile(r"cash dividend of\s+([0-9,.]+)\s+USD\s+from\s+([A-Z0-9.\-]+)", re.I)
+    for message in rows:
+        match = pattern.search(message.body)
+        if match is None:
+            continue
+        gross = Decimal(match.group(1).replace(",", ""))
+        symbol = match.group(2).upper()
+        paid_on = (message.received_at + timedelta(hours=3)).date()
+        security = db.query(Security).filter(Security.symbol == symbol, Security.is_active.is_(True)).first()
+        if security is None:
+            skipped += 1
+            results.append({"message_id": message.id, "symbol": symbol, "status": "security_not_found"})
+            continue
+        candidates = (db.query(Portfolio, Position)
+            .join(Entity, Entity.id == Portfolio.entity_id)
+            .join(Position, Position.portfolio_id == Portfolio.id)
+            .filter(Entity.user_id == user.id, Position.security_id == security.id)
+            .all())
+        if not candidates:
+            skipped += 1
+            results.append({"message_id": message.id, "symbol": symbol, "status": "portfolio_not_found"})
+            continue
+        portfolio, position = sorted(candidates, key=lambda row: ("abyan" not in row[0].name.casefold(), row[0].id))[0]
+        announcement = (db.query(DistributionAnnouncement)
+            .filter(DistributionAnnouncement.user_id == user.id,
+                    DistributionAnnouncement.security_id == security.id,
+                    DistributionAnnouncement.payment_date == paid_on)
+            .order_by((DistributionAnnouncement.portfolio_id == portfolio.id).desc(), DistributionAnnouncement.id)
+            .first())
+        rate = Decimal(announcement.amount_per_unit) if announcement and announcement.amount_per_unit else Decimal("0")
+        quantity = (gross / rate).quantize(Decimal("0.000001")) if rate > 0 else Decimal(position.quantity)
+        result = service.record_confirmed_receipt(
+            portfolio.id, security.id, paid_on, quantity, gross,
+            source=f"Broker SMS confirmed · mobile message {message.id}",
+        )
+        reference = f"{security.symbol}·distribution:{result['announcement_id']}"
+        if message.imported_operation_id and (operation := db.get(ImportedOperation, message.imported_operation_id)):
+            operation.status = "CONFIRMED"
+            operation.posting_reference = reference
+            operation.matched_entity_type = "distribution_announcement"
+            operation.matched_entity_id = result["announcement_id"]
+            operation.posted_at = datetime.now(UTC)
+        posted += 1
+        results.append({"message_id": message.id, "symbol": symbol, "date": paid_on,
+                        "gross": gross, "quantity": quantity, "reference": reference})
+    db.commit()
+    return {"posted": posted, "skipped": skipped, "results": results}
