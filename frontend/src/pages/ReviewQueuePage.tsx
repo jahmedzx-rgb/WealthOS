@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import PageNavigation from '../components/ui/PageNavigation'
 import { useLanguage } from '../context/LanguageContext'
 import { deleteImportBatch, getPendingImportBatches, updateImportedOperation, type SavedImportBatch, type SavedImportOperation } from '../services/importReviewService'
-import { reparseMobileMessages } from '../services/mobileBridgeService'
+import { repairIncompleteMobileMessages, reparseMobileMessages } from '../services/mobileBridgeService'
 import { formatDisplayInteger, formatDisplayNumber } from '../utils/localeFormat'
 import './ReviewQueuePage.css'
 import './ReviewQueueActions.css'
@@ -28,7 +28,7 @@ export default function ReviewQueuePage(){
   const[error,setError]=useState('')
   const[deleting,setDeleting]=useState<SavedImportBatch|null>(null)
   const[deleteBusy,setDeleteBusy]=useState(false)
-  async function load(){setLoading(true);setError('');try{await reparseMobileMessages();setBatches(await getPendingImportBatches())}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}}
+  async function load(){setLoading(true);setError('');try{await reparseMobileMessages();await repairIncompleteMobileMessages();setBatches(await getPendingImportBatches())}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}}
   useEffect(()=>{void load()},[])
   const items:QueueItem[]=batches.flatMap(pendingFor).sort(newestFirst)
   async function ignore(item:QueueItem){await updateImportedOperation(item.id,'IGNORED');setBatches(current=>current.map(batch=>({...batch,operations:batch.operations.map(operation=>operation.id===item.id?{...operation,status:'IGNORED'}:operation)})).filter(batch=>batch.operations.some(operation=>operation.status==='PENDING')))}

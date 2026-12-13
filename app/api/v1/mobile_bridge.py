@@ -397,6 +397,22 @@ def reparse_mobile_messages(
     return {**restored, "incomplete": refreshed}
 
 
+@router.post("/messages/repair-incomplete")
+def repair_incomplete_mobile_messages(
+    since: date = Query(default=date(2026, 11, 1)),
+    until: date | None = Query(default=None),
+    limit: int = Query(default=5000, ge=1, le=5000),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Immediately repair pending rows that still have no detected amount."""
+    if until is not None and until < since:
+        raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
+    return refresh_incomplete_mobile_operations(
+        db=db, user=user, since=since, until=until, limit=limit,
+    )
+
+
 @router.post("/messages/batch")
 def ingest_messages(
     payload: MobileMessageBatch,
