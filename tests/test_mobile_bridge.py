@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import create_engine
@@ -11,11 +11,12 @@ from app.api.v1.mobile_bridge import (
     claim_pairing,
     create_pairing,
     ingest_messages,
+    refresh_incomplete_mobile_operations,
     reparse_unlinked_mobile_messages,
 )
 from app.core.models.user import User
 from app.database.base import Base
-from app.document_imports.models import ImportedOperation
+from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.models import MobileDevice, MobileMessage
 from app.mobile_bridge.parser import parse_financial_message
 from app.mobile_bridge.schemas import MobileMessageBatch, MobileMessageInput, PairingClaim, PairingCreate
@@ -55,6 +56,30 @@ def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance(
     )
     assert first is not None and first.amount == Decimal("65.00")
     assert second is not None and second.amount == Decimal("208.50")
+
+
+def test_incomplete_import_is_repaired_without_mobile_message_link():
+    db = make_db()
+    user = User(email="repair@example.com", full_name="Repair Test", is_active=True)
+    db.add(user); db.flush()
+    batch = ImportBatch(
+        user_id=user.id, filename="wealthos-connect-reparse.sms.xml",
+        file_size=100, file_type="application/vnd.wealthos.sms+json",
+    )
+    db.add(batch); db.flush()
+    body = "تمت عملية شراء بقيمة SAR 208.50 برسوم 0.00 والرصيد المتوفر SAR 14230.03"
+    operation = ImportedOperation(
+        batch_id=batch.id, operation_type="Expense", description=f"BSF · {body}",
+        amount=None, currency="SAR", transaction_date="2026-12-13T22:26:00+03:00",
+        confidence=71, source_text=f"2026-12-13T22:26+03:00 | BSF | BANK | {body}",
+        status="PENDING",
+    )
+    db.add(operation); db.commit()
+
+    result = refresh_incomplete_mobile_operations(db=db, user=user, since=date(2026, 11, 1))
+
+    assert result == {"checked": 1, "refreshed": 1, "remaining": 0}
+    assert db.get(ImportedOperation, operation.id).amount == Decimal("208.50")
 
 
 def test_pairing_and_ingestion_create_one_review_operation_and_dedupe():

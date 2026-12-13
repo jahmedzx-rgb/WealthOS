@@ -15,7 +15,7 @@ from app.api.v1.document_imports import save_batch
 from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
-from app.document_imports.models import ImportedOperation
+from app.document_imports.models import ImportBatch, ImportedOperation
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
@@ -325,23 +325,44 @@ def refresh_incomplete_mobile_operations(
     until: date | None = None,
     limit: int = 5000,
 ) -> dict:
-    """Reparse pending mobile operations whose amount was previously unknown."""
-    query = (db.query(MobileMessage, ImportedOperation)
-        .join(ImportedOperation, ImportedOperation.id == MobileMessage.imported_operation_id)
+    """Reparse pending operations from their durable evidence text.
+
+    A Library deletion can sever the optional MobileMessage link while the
+    rebuilt review operation still retains its exact sender, timestamp and SMS
+    body.  Read that evidence directly so incomplete rows are repairable even
+    without the optional link.
+    """
+    rows = (db.query(ImportedOperation)
+        .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
-            MobileMessage.user_id == user.id,
-            MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+            ImportBatch.user_id == user.id,
+            ImportBatch.status != "REMOVED",
             ImportedOperation.status == "PENDING",
             ImportedOperation.amount.is_(None),
-        ))
-    if until is not None:
-        query = query.filter(
-            MobileMessage.received_at < datetime.combine(until + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
         )
-    rows = query.order_by(MobileMessage.received_at, MobileMessage.id).limit(limit).all()
+        .order_by(ImportedOperation.id)
+        .limit(limit)
+        .all())
     refreshed = 0
-    for message, operation in rows:
-        parsed = parse_financial_message(message.sender, message.body, _aware(message.received_at))
+    in_range = 0
+    for operation in rows:
+        try:
+            received_at = datetime.fromisoformat(operation.transaction_date or "")
+        except ValueError:
+            continue
+        received_at = _aware(received_at)
+        local_date = received_at.astimezone().date()
+        if local_date < since or until is not None and local_date > until:
+            continue
+        in_range += 1
+        evidence = (operation.source_text or "").split(" | ", 3)
+        if len(evidence) == 4:
+            sender, body = evidence[1], evidence[3]
+        else:
+            description = (operation.description or "").split(" · ", 1)
+            sender = description[0]
+            body = description[1] if len(description) == 2 else operation.source_text
+        parsed = parse_financial_message(sender, body, received_at)
         if parsed is None or parsed.amount is None:
             continue
         operation.operation_type = parsed.operation_type
@@ -354,7 +375,7 @@ def refresh_incomplete_mobile_operations(
         operation.source_text = parsed.source_text
         refreshed += 1
     db.commit()
-    return {"checked": len(rows), "refreshed": refreshed, "remaining": len(rows) - refreshed}
+    return {"checked": in_range, "refreshed": refreshed, "remaining": in_range - refreshed}
 
 
 @router.post("/messages/reparse")
