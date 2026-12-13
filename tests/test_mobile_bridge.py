@@ -98,3 +98,37 @@ def test_private_investment_senders_are_kept_for_existing_device_allowlist():
     senders = set(_effective_sender_allowlist(device))
     assert {"Abyan Trade", "ABYAN", "AfaqCapital", "Alkhabeer"} <= senders
     assert {"SNB-Capital", "alinmaCPTL", "ALRajhiCPTL"} <= senders
+
+
+def test_trusted_unparsed_message_is_preserved_for_future_reconciliation():
+    db = make_db()
+    user = User(email="audit@example.com", full_name="Audit Test", is_active=True)
+    db.add(user); db.flush()
+    device = MobileDevice(
+        public_id="device-audit", user_id=user.id, device_name="Phone",
+        installation_id="audit-install", token_hash="audit-token",
+        sender_allowlist=["Abyan Trade"], status="ACTIVE",
+    )
+    db.add(device); db.commit()
+    result = ingest_messages(MobileMessageBatch(messages=[MobileMessageInput(
+        source_id="unparsed-1", sender="Abyan Trade",
+        body="تم إتمام الإجراء بنجاح المرجع 12345",
+        received_at=datetime(2026, 12, 1, 12, tzinfo=UTC),
+    )]), db, device)
+    assert result["accepted"] == 0
+    assert result["captured"] == 1
+    assert result["unparsed"] == 1
+    assert db.query(MobileMessage).one().imported_operation_id is None
+
+
+def test_trade_parser_adds_review_metadata_for_buy_and_sell():
+    bought = parse_financial_message(
+        "Abyan Trade", "Executed buy 10 shares GPIQ price 49.25 USD",
+        datetime(2026, 10, 20, 12, tzinfo=UTC),
+    )
+    sold = parse_financial_message(
+        "Abyan Trade", "تم تنفيذ بيع 5 أسهم IYRI بسعر 48.50 USD",
+        datetime(2026, 11, 20, 12, tzinfo=UTC),
+    )
+    assert bought is not None and "side=BUY" in bought.description and "quantity=10" in bought.description
+    assert sold is not None and "side=SELL" in sold.description and "quantity=5" in sold.description

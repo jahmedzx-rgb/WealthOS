@@ -71,6 +71,29 @@ def amount_from(value: str) -> Decimal | None:
     return cleaned[0] if len(cleaned) == 1 else None
 
 
+def trade_metadata(value: str) -> str | None:
+    side_match = re.search(r"\b(buy|sell)\b|(?:شراء|اشتراء)|(?:بيع)", value, re.I)
+    if side_match is None:
+        return None
+    side = "SELL" if re.search(r"\bsell\b|بيع", side_match.group(0), re.I) else "BUY"
+    excluded = {"SAR", "USD", "ETF", "BUY", "SELL"}
+    symbols = [token for token in re.findall(r"\b[A-Za-z][A-Za-z0-9.\-]{1,9}\b", value)
+               if token.upper() not in excluded and token == token.upper()]
+    symbol = next((token for token in symbols if 2 <= len(token) <= 7), None)
+    quantity_match = (re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", value, re.I)
+                      or re.search(r"(\d+(?:\.\d+)?)\s*(?:shares?|units?|أسهم|سهم|وحدات|وحدة)", value, re.I))
+    price_match = (re.search(r"(?:price|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", value, re.I)
+                   or re.search(r"@\s*(\d+(?:\.\d+)?)", value))
+    parts = [f"side={side}"]
+    if symbol:
+        parts.append(f"symbol={symbol}")
+    if quantity_match:
+        parts.append(f"quantity={quantity_match.group(1)}")
+    if price_match:
+        parts.append(f"price={price_match.group(1)}")
+    return " | ".join(parts)
+
+
 def parse_financial_message(sender: str, body: str, received_at: datetime) -> ParsedFinancialMessage | None:
     clean_sender, clean_body = normalize(sender), normalize(body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
@@ -86,6 +109,8 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     local_time = received_at.astimezone()
     source_text = f"{local_time.isoformat(timespec='minutes')} | {clean_sender} | {clean_body}"
     description = f"{clean_sender} · {clean_body}"
+    if operation_type == "Trade" and (metadata := trade_metadata(clean_body)):
+        description = f"{description} | {metadata}"
     if len(description) > 220:
         description = f"{description[:217]}…"
     return ParsedFinancialMessage(

@@ -4,7 +4,7 @@ import hmac
 import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -201,6 +201,77 @@ def device_config(device: MobileDevice = Depends(current_mobile_device)):
     }
 
 
+@router.get("/messages")
+def list_mobile_messages(
+    sender: str | None = None,
+    imported: bool | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    query = db.query(MobileMessage).filter(MobileMessage.user_id == user.id)
+    if sender:
+        query = query.filter(MobileMessage.sender.ilike(f"%{sender.strip()}%"))
+    if imported is True:
+        query = query.filter(MobileMessage.imported_operation_id.is_not(None))
+    elif imported is False:
+        query = query.filter(MobileMessage.imported_operation_id.is_(None))
+    rows = query.order_by(MobileMessage.received_at.desc()).limit(limit).all()
+    return [{
+        "id": item.id,
+        "sender": item.sender,
+        "body": item.body,
+        "received_at": item.received_at,
+        "imported_operation_id": item.imported_operation_id,
+        "captured_at": item.created_at,
+    } for item in rows]
+
+
+@router.post("/messages/reparse")
+def reparse_mobile_messages(
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    rows = (db.query(MobileMessage)
+        .filter(MobileMessage.user_id == user.id,
+                MobileMessage.imported_operation_id.is_(None))
+        .order_by(MobileMessage.received_at)
+        .limit(limit)
+        .all())
+    parsed_rows = []
+    inputs = []
+    for message in rows:
+        parsed = parse_financial_message(message.sender, message.body, _aware(message.received_at))
+        if parsed is None:
+            continue
+        parsed_rows.append(message)
+        inputs.append(ImportedOperationInput(
+            operation_type=parsed.operation_type,
+            description=parsed.description,
+            amount=parsed.amount,
+            currency=parsed.currency,
+            transaction_date=parsed.transaction_date,
+            card_last4=parsed.card_last4,
+            confidence=parsed.confidence,
+            source_text=parsed.source_text,
+        ))
+    if not inputs:
+        return {"checked": len(rows), "reparsed": 0, "remaining": len(rows)}
+    now = datetime.now(UTC)
+    saved = save_batch(ImportBatchInput(
+        filename=f"wealthos-connect-reparse-{now:%Y%m%dT%H%M%S}.sms.xml",
+        file_size=sum(len(message.body.encode("utf-8")) for message in parsed_rows),
+        file_type="application/vnd.wealthos.sms+json",
+        operations=inputs,
+    ), db, user)
+    for message, operation in zip(parsed_rows, saved["operations"], strict=True):
+        message.imported_operation_id = operation["id"]
+    db.commit()
+    return {"checked": len(rows), "reparsed": len(parsed_rows),
+            "remaining": len(rows) - len(parsed_rows), "batch_id": saved["id"]}
+
+
 @router.post("/messages/batch")
 def ingest_messages(
     payload: MobileMessageBatch,
@@ -211,6 +282,7 @@ def ingest_messages(
     device.last_seen_at = now
     accepted_inputs: list[ImportedOperationInput] = []
     accepted_messages = []
+    unparsed_messages = []
     duplicates = ignored = 0
     allowlist = {sender.casefold() for sender in _effective_sender_allowlist(device)}
     for message in payload.messages:
@@ -233,7 +305,9 @@ def ingest_messages(
             continue
         parsed = parse_financial_message(message.sender, message.body, received_at)
         if parsed is None:
-            ignored += 1
+            # Preserve every trusted sender message for later parser upgrades
+            # and historical reconciliation instead of losing evidence.
+            unparsed_messages.append((message, received_at, content_hash))
             continue
         accepted_inputs.append(ImportedOperationInput(
             operation_type=parsed.operation_type,
@@ -270,17 +344,42 @@ def ingest_messages(
                     received_at=received_at,
                     imported_operation_id=operation["id"],
                 ))
+            for message, received_at, content_hash in unparsed_messages:
+                db.add(MobileMessage(
+                    user_id=device.user_id,
+                    device_id=device.id,
+                    source_id=message.source_id,
+                    content_hash=content_hash,
+                    sender=message.sender.strip(),
+                    body=message.body.strip(),
+                    received_at=received_at,
+                    imported_operation_id=None,
+                ))
             device.last_sync_at = now
             db.commit()
         except IntegrityError:
             db.rollback()
-            duplicates += len(accepted_messages)
+            duplicates += len(accepted_messages) + len(unparsed_messages)
             accepted_inputs.clear()
+            unparsed_messages.clear()
     else:
+        for message, received_at, content_hash in unparsed_messages:
+            db.add(MobileMessage(
+                user_id=device.user_id,
+                device_id=device.id,
+                source_id=message.source_id,
+                content_hash=content_hash,
+                sender=message.sender.strip(),
+                body=message.body.strip(),
+                received_at=received_at,
+                imported_operation_id=None,
+            ))
         device.last_sync_at = now
         db.commit()
     return {
         "accepted": len(accepted_inputs),
+        "captured": len(accepted_inputs) + len(unparsed_messages),
+        "unparsed": len(unparsed_messages),
         "duplicates": duplicates,
         "ignored": ignored,
         "batch_id": batch_id,
