@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import date
 
 from sqlalchemy import text
 
@@ -36,8 +37,20 @@ def sync_active_users() -> None:
             ]
             for user_id in user_ids:
                 try:
+                    user = db.get(User, user_id)
                     result = DistributionTrackingService(db, user_id).sync()
-                    logger.info("Distribution synchronization completed for user %s: %s", user_id, result)
+                    # Reconcile exact broker-SMS receipts after provider
+                    # discovery. This runs on Render at startup and every six
+                    # hours, so the dashboard no longer depends on a browser
+                    # visit or a manual confirmation button.
+                    from app.api.v1.mobile_bridge import post_confirmed_distributions
+                    receipts = post_confirmed_distributions(
+                        since=date(2026, 11, 1), db=db, user=user,
+                    ) if user is not None else {"posted": 0, "skipped": 0}
+                    logger.info(
+                        "Distribution synchronization completed for user %s: %s; SMS receipts: %s",
+                        user_id, result, receipts,
+                    )
                 except Exception:
                     db.rollback()
                     logger.exception("Distribution synchronization failed for user %s", user_id)
