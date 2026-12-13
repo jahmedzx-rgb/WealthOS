@@ -15,6 +15,7 @@ CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|USD|\$|⃁)\s*([-+]?\s*\d[
 TRANSACTION_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     r"\s*(?:ب(?:مبلغ|قيمة)\s*)?"
+    r"(?:[:：\-–—]\s*)?"
     r"(?:(?:SAR|ر\.?س|USD|\$|⃁)\s*)?"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
     re.I,
