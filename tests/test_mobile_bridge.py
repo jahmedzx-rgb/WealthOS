@@ -12,6 +12,7 @@ from app.document_imports.models import ImportedOperation
 from app.mobile_bridge.models import MobileDevice, MobileMessage
 from app.mobile_bridge.parser import parse_financial_message
 from app.mobile_bridge.schemas import MobileMessageBatch, MobileMessageInput, PairingClaim, PairingCreate
+from app.mobile_bridge.senders import canonical_sender, sender_category, sender_is_allowed
 
 
 def make_db():
@@ -132,3 +133,22 @@ def test_trade_parser_adds_review_metadata_for_buy_and_sell():
     )
     assert bought is not None and "side=BUY" in bought.description and "quantity=10" in bought.description
     assert sold is not None and "side=SELL" in sold.description and "quantity=5" in sold.description
+
+
+def test_bank_and_capital_sender_identities_never_merge():
+    assert canonical_sender("SNB") == "SNB"
+    assert canonical_sender("SNB-AlAhli") == "SNB"
+    assert canonical_sender("SNB Capital") == "SNB Capital"
+    assert canonical_sender("SNB-Capital") == "SNB Capital"
+    assert sender_category("SNB") == "BANK"
+    assert sender_category("SNBCapital") == "BROKER"
+    assert sender_is_allowed("SNB-AlAhli", {"SNB"}) is True
+    assert sender_is_allowed("SNB Capital", {"SNB"}) is False
+    assert sender_is_allowed("SNB-Capital", {"SNB Capital"}) is True
+
+
+def test_other_bank_and_broker_aliases_remain_separate():
+    assert canonical_sender("alinma") == "Alinma Bank"
+    assert canonical_sender("alinmaCPTL") == "Alinma Capital"
+    assert canonical_sender("AlRajhiBank") == "Al Rajhi Bank"
+    assert canonical_sender("ALRajhiCPTL") == "Al Rajhi Capital"

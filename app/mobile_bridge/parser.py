@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from app.mobile_bridge.senders import canonical_sender, sender_category
+
 
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
 OTP_PATTERN = re.compile(r"otp|verification code|one.?time password|رمز (?:التحقق|التأكيد|التفعيل|التنشيط|لمرة واحدة)", re.I)
@@ -96,7 +98,7 @@ def trade_metadata(value: str) -> str | None:
 
 
 def parse_financial_message(sender: str, body: str, received_at: datetime) -> ParsedFinancialMessage | None:
-    clean_sender, clean_body = normalize(sender), normalize(body)
+    clean_sender, clean_body = canonical_sender(normalize(sender)), normalize(body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
     # The final Filled notification contains the executed quantity. Importing
@@ -117,7 +119,7 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     card_last4 = card_match.group(1) if card_match else None
     signals = sum((amount is not None, operation_type != "Unclassified", currency is not None, card_last4 is not None))
     local_time = received_at.astimezone()
-    source_text = f"{local_time.isoformat(timespec='minutes')} | {clean_sender} | {clean_body}"
+    source_text = f"{local_time.isoformat(timespec='minutes')} | {clean_sender} | {sender_category(sender)} | {clean_body}"
     description = f"{clean_sender} · {clean_body}"
     if operation_type == "Trade" and (metadata := trade_metadata(clean_body)):
         description = f"{description} | {metadata}"

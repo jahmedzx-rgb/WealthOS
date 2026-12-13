@@ -29,6 +29,7 @@ from app.investing.services.distribution_tracking_service import DistributionTra
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
 from app.mobile_bridge.parser import parse_financial_message
 from app.mobile_bridge.schemas import DeviceSenderUpdate, MobileMessageBatch, PairingClaim, PairingCreate
+from app.mobile_bridge.senders import aliases_for, sender_is_allowed
 from app.security.web_auth import check_rate_limit, client_key, token_digest
 
 
@@ -51,7 +52,12 @@ def _effective_sender_allowlist(device: MobileDevice) -> list[str]:
     configured = {sender.strip() for sender in (device.sender_allowlist or []) if sender.strip()}
     if not configured:
         return []
-    return sorted(configured | BUILT_IN_FINANCIAL_SENDERS, key=str.casefold)
+    expanded = {
+        alias
+        for sender in configured | BUILT_IN_FINANCIAL_SENDERS
+        for alias in aliases_for(sender)
+    }
+    return sorted(expanded, key=str.casefold)
 
 
 def _aware(value: datetime) -> datetime:
@@ -305,13 +311,13 @@ def ingest_messages(
     accepted_messages = []
     unparsed_messages = []
     duplicates = ignored = 0
-    allowlist = {sender.casefold() for sender in _effective_sender_allowlist(device)}
+    allowlist = set(_effective_sender_allowlist(device))
     for message in payload.messages:
         received_at = _aware(message.received_at).astimezone(UTC)
         if received_at > now + timedelta(minutes=10) or received_at < datetime(2010, 1, 1, tzinfo=UTC):
             ignored += 1
             continue
-        if allowlist and message.sender.strip().casefold() not in allowlist:
+        if not sender_is_allowed(message.sender, allowlist):
             ignored += 1
             continue
         content_hash = sha256(
