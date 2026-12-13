@@ -254,18 +254,31 @@ def list_mobile_messages(
     } for item in rows]
 
 
-@router.post("/messages/reparse")
-def reparse_mobile_messages(
-    limit: int = Query(default=500, ge=1, le=5000),
-    db: Session = Depends(get_db),
-    user: User = Depends(current_user),
-):
-    rows = (db.query(MobileMessage)
-        .filter(MobileMessage.user_id == user.id,
-                MobileMessage.imported_operation_id.is_(None))
-        .order_by(MobileMessage.received_at)
-        .limit(limit)
-        .all())
+def reparse_unlinked_mobile_messages(
+    *,
+    db: Session,
+    user: User,
+    since: date = date(2026, 11, 1),
+    until: date | None = None,
+    limit: int = 5000,
+) -> dict:
+    """Rebuild review operations from the durable raw-message archive.
+
+    Imported documents may be removed from the Library, but their raw mobile
+    messages remain the source of truth.  Reparse them oldest-first so a
+    historical backfill reads exactly like the phone timeline and never
+    recreates an operation that is still linked to a confirmed record.
+    """
+    query = db.query(MobileMessage).filter(
+        MobileMessage.user_id == user.id,
+        MobileMessage.imported_operation_id.is_(None),
+        MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+    )
+    if until is not None:
+        query = query.filter(
+            MobileMessage.received_at < datetime.combine(until + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+        )
+    rows = query.order_by(MobileMessage.received_at, MobileMessage.id).limit(limit).all()
     parsed_rows = []
     inputs = []
     for message in rows:
@@ -287,7 +300,12 @@ def reparse_mobile_messages(
         return {"checked": len(rows), "reparsed": 0, "remaining": len(rows)}
     now = datetime.now(UTC)
     saved = save_batch(ImportBatchInput(
-        filename=f"wealthos-connect-reparse-{now:%Y%m%dT%H%M%S}.sms.xml",
+        filename=(
+            f"wealthos-connect-reparse-{since:%Y%m%d}"
+            f"-{until:%Y%m%d}-{now:%Y%m%dT%H%M%S}.sms.xml"
+            if until is not None else
+            f"wealthos-connect-reparse-{since:%Y%m%d}-{now:%Y%m%dT%H%M%S}.sms.xml"
+        ),
         file_size=sum(len(message.body.encode("utf-8")) for message in parsed_rows),
         file_type="application/vnd.wealthos.sms+json",
         operations=inputs,
@@ -297,6 +315,21 @@ def reparse_mobile_messages(
     db.commit()
     return {"checked": len(rows), "reparsed": len(parsed_rows),
             "remaining": len(rows) - len(parsed_rows), "batch_id": saved["id"]}
+
+
+@router.post("/messages/reparse")
+def reparse_mobile_messages(
+    limit: int = Query(default=500, ge=1, le=5000),
+    since: date = Query(default=date(2026, 11, 1)),
+    until: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    if until is not None and until < since:
+        raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
+    return reparse_unlinked_mobile_messages(
+        db=db, user=user, since=since, until=until, limit=limit,
+    )
 
 
 @router.post("/messages/batch")

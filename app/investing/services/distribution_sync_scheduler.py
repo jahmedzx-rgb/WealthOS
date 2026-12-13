@@ -38,18 +38,32 @@ def sync_active_users() -> None:
             for user_id in user_ids:
                 try:
                     user = db.get(User, user_id)
+                    # Restore review operations from the durable mobile-message
+                    # archive when a user removes imported Library documents.
+                    # The repair is oldest-first, scoped to the approved
+                    # November backfill, and idempotent because linked messages
+                    # are never selected again.
+                    from app.api.v1.mobile_bridge import (
+                        post_confirmed_distributions,
+                        reparse_unlinked_mobile_messages,
+                    )
+                    reparsed = reparse_unlinked_mobile_messages(
+                        db=db,
+                        user=user,
+                        since=date(2026, 11, 1),
+                        limit=5000,
+                    ) if user is not None else {"checked": 0, "reparsed": 0}
                     result = DistributionTrackingService(db, user_id).sync()
                     # Reconcile exact broker-SMS receipts after provider
                     # discovery. This runs on Render at startup and every six
                     # hours, so the dashboard no longer depends on a browser
                     # visit or a manual confirmation button.
-                    from app.api.v1.mobile_bridge import post_confirmed_distributions
                     receipts = post_confirmed_distributions(
                         since=date(2026, 11, 1), db=db, user=user,
                     ) if user is not None else {"posted": 0, "skipped": 0}
                     logger.info(
-                        "Distribution synchronization completed for user %s: %s; SMS receipts: %s",
-                        user_id, result, receipts,
+                        "Distribution synchronization completed for user %s: %s; SMS reparse: %s; SMS receipts: %s",
+                        user_id, result, reparsed, receipts,
                     )
                 except Exception:
                     db.rollback()

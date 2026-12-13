@@ -5,7 +5,13 @@ from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 import app.database.model_registry  # noqa: F401
-from app.api.v1.mobile_bridge import _effective_sender_allowlist, claim_pairing, create_pairing, ingest_messages
+from app.api.v1.mobile_bridge import (
+    _effective_sender_allowlist,
+    claim_pairing,
+    create_pairing,
+    ingest_messages,
+    reparse_unlinked_mobile_messages,
+)
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportedOperation
@@ -165,3 +171,36 @@ def test_other_bank_and_broker_aliases_remain_separate():
     assert canonical_sender("alinmaCPTL") == "Alinma Capital"
     assert canonical_sender("AlRajhiBank") == "Al Rajhi Bank"
     assert canonical_sender("ALRajhiCPTL") == "Al Rajhi Capital"
+
+
+def test_reparse_restores_only_november_messages_in_phone_timeline_order():
+    db = make_db()
+    user = User(email="reparse@example.com", full_name="Reparse Test", is_active=True)
+    db.add(user); db.flush()
+    device = MobileDevice(
+        public_id="device-reparse", user_id=user.id, device_name="Phone",
+        installation_id="reparse-install", token_hash="reparse-token",
+        sender_allowlist=["SNB"], status="ACTIVE",
+    )
+    db.add(device); db.flush()
+    messages = [
+        ("nov-02", datetime(2026, 11, 2, 12, tzinfo=UTC), "Purchase amount SAR 20.00 using card **7304"),
+        ("oct-31", datetime(2026, 10, 31, 12, tzinfo=UTC), "Purchase amount SAR 10.00 using card **7304"),
+        ("nov-01", datetime(2026, 11, 1, 12, tzinfo=UTC), "Purchase amount SAR 15.00 using card **7304"),
+    ]
+    for source_id, received_at, body in messages:
+        db.add(MobileMessage(
+            user_id=user.id, device_id=device.id, source_id=source_id,
+            content_hash=f"hash-{source_id}", sender="SNB", body=body,
+            received_at=received_at, imported_operation_id=None,
+        ))
+    db.commit()
+
+    result = reparse_unlinked_mobile_messages(
+        db=db, user=user, since=date(2026, 11, 1), until=date(2026, 11, 30),
+    )
+
+    assert result["reparsed"] == 2
+    restored = db.query(MobileMessage).filter(MobileMessage.imported_operation_id.is_not(None)).order_by(MobileMessage.received_at).all()
+    assert [item.source_id for item in restored] == ["nov-01", "nov-02"]
+    assert db.query(MobileMessage).filter_by(source_id="oct-31").one().imported_operation_id is None
