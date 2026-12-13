@@ -146,6 +146,19 @@ def test_bank_and_capital_sender_identities_never_merge():
     assert sender_is_allowed("SNB Capital", {"SNB"}) is False
     assert sender_is_allowed("SNB-Capital", {"SNB Capital"}) is True
 
+    bank_message = parse_financial_message(
+        "SNB-AlAhli", "Purchase amount SAR 10.00 using card **7304",
+        datetime(2026, 12, 14, 12, tzinfo=UTC),
+    )
+    broker_message = parse_financial_message(
+        "SNB-Capital", "Purchase amount SAR 10.00",
+        datetime(2026, 12, 14, 12, tzinfo=UTC),
+    )
+    assert bank_message is not None and bank_message.description.startswith("SNB-AlAhli ·")
+    assert broker_message is not None and broker_message.description.startswith("SNB-Capital ·")
+    assert "| BANK |" in bank_message.source_text
+    assert "| BROKER |" in broker_message.source_text
+
 
 def test_other_bank_and_broker_aliases_remain_separate():
     assert canonical_sender("alinma") == "Alinma Bank"

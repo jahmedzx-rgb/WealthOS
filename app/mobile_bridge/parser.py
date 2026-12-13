@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from app.mobile_bridge.senders import canonical_sender, sender_category
+from app.mobile_bridge.senders import sender_category
 
 
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
@@ -98,7 +98,9 @@ def trade_metadata(value: str) -> str | None:
 
 
 def parse_financial_message(sender: str, body: str, received_at: datetime) -> ParsedFinancialMessage | None:
-    clean_sender, clean_body = canonical_sender(normalize(sender)), normalize(body)
+    # Keep the exact sender ID visible in Google Messages. Categorization and
+    # alias matching are separate metadata and must never rename the evidence.
+    clean_sender, clean_body = normalize(sender), normalize(body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
     # The final Filled notification contains the executed quantity. Importing
