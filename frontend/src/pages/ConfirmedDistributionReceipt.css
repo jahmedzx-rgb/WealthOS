@@ -1,0 +1,79 @@
+.cash-flows-page__record-button,
+.cash-flows-page__receipt > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  min-height: 34px;
+  padding: 0 .75rem;
+  border: 1px solid #b88622;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #fff9e9, #f4ddb0);
+  color: #5c3c06;
+  font: inherit;
+  font-size: .68rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.cash-flows-page__receipt-message {
+  display: block;
+  margin-top: .25rem;
+  color: #198754;
+  font-size: .62rem;
+}
+
+.cash-flows-page__receipt {
+  position: fixed;
+  z-index: 1200;
+  top: 18%;
+  left: 50%;
+  width: min(760px, calc(100vw - 2rem));
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .7rem;
+  padding: 1rem;
+  border: 1px solid #c79a42;
+  border-radius: 14px;
+  background: var(--surface-primary);
+  box-shadow: 0 18px 60px rgba(15, 31, 53, .28);
+}
+
+.cash-flows-page__receipt label {
+  display: grid;
+  gap: .3rem;
+  color: var(--text-muted);
+  font-size: .63rem;
+  font-weight: 750;
+}
+
+.cash-flows-page__receipt input,
+.cash-flows-page__receipt select {
+  min-width: 0;
+  height: 36px;
+  padding: 0 .55rem;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: .68rem;
+}
+
+.cash-flows-page__receipt > button {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+.cash-flows-page__receipt > button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+@media (max-width: 750px) {
+  .cash-flows-page__receipt {
+    top: 10%;
+    grid-template-columns: 1fr 1fr;
+  }
+}

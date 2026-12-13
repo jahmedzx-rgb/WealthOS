@@ -64,6 +64,14 @@ class ConfirmDistributionReceiptRequest(BaseModel):
     gross_amount: Decimal = Field(gt=0)
 
 
+class RecordConfirmedDistributionReceiptRequest(ConfirmDistributionReceiptRequest):
+    portfolio_id: int = Field(gt=0)
+    security_id: int = Field(gt=0)
+    payment_date: date
+    eligibility_date: date | None = None
+    source: str | None = Field(default="Broker SMS", max_length=160)
+
+
 @router.get("/securities/{security_id}/next-distribution")
 def next_security_distribution(security_id: int, db: Session = Depends(get_db)):
     security = db.query(Security).filter(Security.id == security_id, Security.is_active.is_(True)).first()
@@ -210,6 +218,26 @@ def confirm_distribution_receipt(announcement_id: int, request: ConfirmDistribut
         )
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/distribution-announcements/confirmed-receipts", status_code=201)
+def record_confirmed_distribution_receipt(
+    request: RecordConfirmedDistributionReceiptRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    try:
+        return DistributionTrackingService(db, user.id).record_confirmed_receipt(
+            portfolio_id=request.portfolio_id,
+            security_id=request.security_id,
+            payment_date=request.payment_date,
+            eligibility_date=request.eligibility_date,
+            quantity=request.eligible_quantity,
+            gross=request.gross_amount,
+            source=request.source,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/brokers")

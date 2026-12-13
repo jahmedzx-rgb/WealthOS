@@ -128,6 +128,68 @@ class DistributionTrackingService:
             "repaired": repaired,
         }
 
+    def record_confirmed_receipt(self, portfolio_id: int, security_id: int,
+                                 payment_date: date, quantity: Decimal,
+                                 gross: Decimal, eligibility_date: date | None = None,
+                                 source: str | None = None) -> dict:
+        """Create or update a broker-confirmed receipt without a live position."""
+        portfolio = (self.db.query(Portfolio)
+            .join(Entity, Entity.id == Portfolio.entity_id)
+            .filter(Portfolio.id == portfolio_id, Entity.user_id == self.user_id)
+            .one_or_none())
+        if portfolio is None:
+            raise ValueError("Portfolio not found.")
+        security = self.db.query(Security).filter(
+            Security.id == security_id, Security.is_active.is_(True),
+        ).one_or_none()
+        if security is None:
+            raise ValueError("Security not found.")
+
+        quantity = Decimal(quantity)
+        gross = Decimal(gross).quantize(CENT, rounding=ROUND_HALF_UP)
+        if quantity <= 0 or gross <= 0:
+            raise ValueError("Quantity and gross amount must be greater than zero.")
+        eligible_on = eligibility_date or payment_date
+        user = self.db.query(User).filter(User.id == self.user_id).one()
+        broker = self.db.query(Broker).filter(Broker.id == portfolio.broker_id).one_or_none()
+        tax_rate = Decimal(str(
+            broker.dividend_withholding_tax_rate
+            if broker and broker.dividend_withholding_tax_rate is not None
+            else user.default_dividend_withholding_tax_rate or 0
+        ))
+        fingerprint = f"confirmed:{portfolio.id}:{security.id}:{payment_date.isoformat()}"
+        item = (self.db.query(DistributionAnnouncement)
+            .filter(DistributionAnnouncement.user_id == self.user_id,
+                    DistributionAnnouncement.portfolio_id == portfolio.id,
+                    DistributionAnnouncement.security_id == security.id,
+                    DistributionAnnouncement.payment_date == payment_date)
+            .order_by(DistributionAnnouncement.id)
+            .first())
+        if item is None:
+            item = DistributionAnnouncement(
+                user_id=self.user_id,
+                portfolio_id=portfolio.id,
+                security_id=security.id,
+                fingerprint=fingerprint,
+            )
+            self.db.add(item)
+        item.announcement_date = min(date.today(), payment_date)
+        item.eligibility_date = eligible_on
+        item.payment_date = payment_date
+        item.amount_per_unit = (gross / quantity).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+        item.eligible_quantity = quantity
+        item.expected_gross_amount = gross
+        item.withholding_tax_rate = tax_rate
+        item.expected_tax_amount = Decimal("0.00")
+        item.expected_net_amount = gross
+        item.currency_code = security.currency_code
+        item.frequency = "IRREGULAR"
+        item.source = (source or "Broker SMS")[:160]
+        item.status = "AWAITING_RECEIPT"
+        item.last_checked_at = datetime.now(UTC)
+        self.db.flush()
+        return self.confirm_receipt(item.id, quantity, gross)
+
     def _reconcile_existing_distribution(self, entry: JournalEntry, portfolio: Portfolio,
                                          gross: Decimal, tax: Decimal, net: Decimal,
                                          resolver: AccountResolver) -> bool:
