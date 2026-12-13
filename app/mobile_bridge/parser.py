@@ -36,7 +36,11 @@ class ParsedFinancialMessage:
 
 
 def normalize(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).translate(ARABIC_DIGITS).replace("\u200f", "").strip()
+    normalized = unicodedata.normalize("NFKC", value).translate(ARABIC_DIGITS)
+    # Arabic SMS frequently wraps currencies and numbers in invisible bidi
+    # controls (LRM/RLM/ALM, embeddings and isolates).  They are invisible in
+    # the review queue but split tokens such as ``SAR 208.50`` for regexes.
+    return "".join(char for char in normalized if unicodedata.category(char) != "Cf").strip()
 
 
 def classify(value: str) -> str:

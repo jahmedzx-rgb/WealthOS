@@ -51,7 +51,7 @@ def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance(
     )
     second = parse_financial_message(
         "BSF",
-        "شراء بقيمة: SAR 208.50 برسوم 0.00 باستخدام بطاقة ائتمانية 4881 والمبلغ الإجمالي المستحق SAR 10776.97",
+        "شراء\u200f بقيمة: SAR\u200e 208.50 برسوم 0.00 باستخدام بطاقة ائتمانية 4881 والمبلغ الإجمالي المستحق SAR\u061c 10776.97",
         datetime(2026, 12, 13, 22, 26, tzinfo=UTC),
     )
     assert first is not None and first.amount == Decimal("65.00")

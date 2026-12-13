@@ -405,7 +405,7 @@ def repair_incomplete_mobile_messages(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Immediately repair pending rows that still have no detected amount."""
+    """Immediately repair pending rows with parser revision bidi-controls-v1."""
     if until is not None and until < since:
         raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
     return refresh_incomplete_mobile_operations(
