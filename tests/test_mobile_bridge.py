@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 import app.database.model_registry  # noqa: F401
-from app.api.v1.mobile_bridge import claim_pairing, create_pairing, ingest_messages
+from app.api.v1.mobile_bridge import _effective_sender_allowlist, claim_pairing, create_pairing, ingest_messages
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportedOperation
@@ -91,3 +91,10 @@ def test_built_in_abyan_trade_sender_is_accepted_for_existing_device_allowlist()
     operation = db.query(ImportedOperation).one()
     assert operation.operation_type == "Trade"
     assert operation.amount == 25
+
+
+def test_private_investment_senders_are_kept_for_existing_device_allowlist():
+    device = MobileDevice(sender_allowlist=["SNB"])
+    senders = set(_effective_sender_allowlist(device))
+    assert {"Abyan Trade", "ABYAN", "AfaqCapital", "Alkhabeer"} <= senders
+    assert {"SNB-Capital", "alinmaCPTL", "ALRajhiCPTL"} <= senders

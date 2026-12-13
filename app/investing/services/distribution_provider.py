@@ -126,6 +126,8 @@ class VerifiedFundDistributionProvider:
             DistributionEvent(date(2026, 11, 13), Decimal("0.2407"), "YieldMax official distribution schedule", date(2026, 11, 12), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 19), Decimal("0.2298"), "YieldMax official distribution schedule", date(2026, 11, 18), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 27), Decimal("0.2258"), "YieldMax official distribution schedule", date(2026, 11, 25), frequency="WEEKLY"),
+            # Receipt independently confirmed by the owner's Abyan Trade SMS.
+            DistributionEvent(date(2026, 12, 10), Decimal("0.2195"), "YieldMax distribution schedule · broker SMS confirmed", date(2026, 12, 9), frequency="WEEKLY"),
         ),
         "FEPI": (
             DistributionEvent(date(2026, 10, 29), Decimal("0.1964"), "REX Shares official distribution schedule", date(2026, 10, 28), frequency="WEEKLY"),
@@ -133,6 +135,13 @@ class VerifiedFundDistributionProvider:
             DistributionEvent(date(2026, 11, 13), Decimal("0.1798"), "REX Shares official distribution schedule", date(2026, 11, 12), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 19), Decimal("0.1756"), "REX Shares official distribution schedule", date(2026, 11, 18), frequency="WEEKLY"),
             DistributionEvent(date(2026, 11, 27), Decimal("0.1705"), "REX Shares official distribution schedule", date(2026, 11, 25), frequency="WEEKLY"),
+            # Receipt independently confirmed by the owner's Abyan Trade SMS.
+            DistributionEvent(date(2026, 12, 10), Decimal("0.1665"), "REX Shares official distribution schedule · broker SMS confirmed", date(2026, 12, 9), frequency="WEEKLY"),
+        ),
+        "GPIQ": (
+            # Goldman Sachs declared $0.45089 per share for the 7 Dec payment;
+            # the owner's broker SMS confirms a $4.51 gross receipt for 10 units.
+            DistributionEvent(date(2026, 12, 7), Decimal("0.45089"), "Goldman Sachs distribution schedule · broker SMS confirmed", date(2026, 12, 1), frequency="MONTHLY"),
         ),
         "QUSA": (
             DistributionEvent(date(2026, 10, 27), Decimal("0.20825"), "VistaShares official distribution schedule", date(2026, 10, 26), frequency="MONTHLY"),

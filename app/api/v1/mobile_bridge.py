@@ -23,7 +23,15 @@ router = APIRouter(prefix="/mobile", tags=["Mobile bridge"])
 
 # Trusted financial senders that must remain available for the private bridge
 # even when an older paired device still has a cached allowlist.
-BUILT_IN_FINANCIAL_SENDERS = {"Abyan Trade"}
+BUILT_IN_FINANCIAL_SENDERS = {
+    "Abyan Trade",
+    "ABYAN",
+    "AfaqCapital",
+    "Alkhabeer",
+    "SNB-Capital",
+    "alinmaCPTL",
+    "ALRajhiCPTL",
+}
 
 
 def _effective_sender_allowlist(device: MobileDevice) -> list[str]:
