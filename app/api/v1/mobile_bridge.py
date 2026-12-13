@@ -385,3 +385,25 @@ def ingest_messages(
         "batch_id": batch_id,
         "review_required": bool(accepted_inputs),
     }
+
+
+@router.post("/messages/history")
+def ingest_message_history(
+    payload: MobileMessageBatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Backfill a trusted Google Messages export through the normal bridge.
+
+    The sender allowlist, OTP filter, content hash, parser and review queue are
+    identical to live phone ingestion, so importing the same history again is
+    safe and does not create duplicate operations.
+    """
+    device = (db.query(MobileDevice)
+        .filter(MobileDevice.user_id == user.id, MobileDevice.status == "ACTIVE")
+        .order_by(MobileDevice.activated_at.desc(), MobileDevice.id.desc())
+        .first())
+    if device is None:
+        raise HTTPException(status_code=409, detail={"key": "mobile.no_active_device"})
+    payload.history_sync = True
+    return ingest_messages(payload=payload, db=db, device=device)

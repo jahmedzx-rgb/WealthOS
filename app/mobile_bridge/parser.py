@@ -41,7 +41,7 @@ def classify(value: str) -> str:
         return "Card payment"
     if re.search(r"transfer|تحويل|حوالة|حواله", text):
         return "Transfer"
-    if re.search(r"trade|shares?|stocks?|broker|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
+    if re.search(r"trade|shares?|stocks?|broker|\b(?:buy|sell) order\b|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
         return "Trade"
     if re.search(r"dividend|salary|income|deposit interest|rent|توزيع|راتب|دخل|فائدة|ايجار|إيجار|إيداع|ايداع", text):
         return "Income"
@@ -76,13 +76,14 @@ def trade_metadata(value: str) -> str | None:
     if side_match is None:
         return None
     side = "SELL" if re.search(r"\bsell\b|بيع", side_match.group(0), re.I) else "BUY"
+    symbol_match = re.search(r"\border\s+for\s+([A-Z][A-Z0-9.\-]{0,30})\b", value)
     excluded = {"SAR", "USD", "ETF", "BUY", "SELL"}
-    symbols = [token for token in re.findall(r"\b[A-Za-z][A-Za-z0-9.\-]{1,9}\b", value)
+    symbols = [token for token in re.findall(r"\b[A-Za-z][A-Za-z0-9.\-]{1,30}\b", value)
                if token.upper() not in excluded and token == token.upper()]
-    symbol = next((token for token in symbols if 2 <= len(token) <= 7), None)
+    symbol = symbol_match.group(1) if symbol_match else next((token for token in symbols if 1 <= len(token) <= 31), None)
     quantity_match = (re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", value, re.I)
                       or re.search(r"(\d+(?:\.\d+)?)\s*(?:shares?|units?|أسهم|سهم|وحدات|وحدة)", value, re.I))
-    price_match = (re.search(r"(?:price|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", value, re.I)
+    price_match = (re.search(r"(?:price(?:\s+of)?|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", value, re.I)
                    or re.search(r"@\s*(\d+(?:\.\d+)?)", value))
     parts = [f"side={side}"]
     if symbol:
@@ -98,8 +99,17 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     clean_sender, clean_body = normalize(sender), normalize(body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
+    # The final Filled notification contains the executed quantity. Importing
+    # an earlier partial notification as well would double-count the order.
+    if re.search(r"\bPartially Filled\b", clean_body, re.I):
+        return None
     operation_type = classify(clean_body)
     amount = amount_from(clean_body)
+    if operation_type == "Trade":
+        quantity_match = re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
+        price_match = re.search(r"(?:price(?:\s+of)?|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
+        if quantity_match and price_match:
+            amount = (Decimal(quantity_match.group(1)) * Decimal(price_match.group(1))).quantize(Decimal("0.0001"))
     if operation_type == "Unclassified" and amount is None:
         return None
     currency = currency_from(clean_body)
