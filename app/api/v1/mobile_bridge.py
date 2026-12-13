@@ -439,7 +439,7 @@ def post_confirmed_distributions(
         if match is None:
             continue
         gross = Decimal(match.group(1).replace(",", ""))
-        symbol = match.group(2).upper()
+        symbol = match.group(2).upper().rstrip(".")
         paid_on = (message.received_at + timedelta(hours=3)).date()
         security = db.query(Security).filter(Security.symbol == symbol, Security.is_active.is_(True)).first()
         if security is None:
