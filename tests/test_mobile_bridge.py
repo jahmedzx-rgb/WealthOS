@@ -11,6 +11,7 @@ from app.api.v1.mobile_bridge import (
     claim_pairing,
     create_pairing,
     ingest_messages,
+    list_devices,
     refresh_incomplete_mobile_operations,
     reparse_unlinked_mobile_messages,
 )
@@ -164,6 +165,27 @@ def test_private_investment_senders_are_kept_for_existing_device_allowlist():
     senders = set(_effective_sender_allowlist(device))
     assert {"Abyan Trade", "ABYAN", "AfaqCapital", "Alkhabeer"} <= senders
     assert {"SNB-Capital", "alinmaCPTL", "ALRajhiCPTL"} <= senders
+
+
+def test_list_devices_serializes_mobile_connection_without_ingestion_state():
+    db = make_db()
+    user = User(email="devices@example.com", full_name="Devices Test", is_active=True)
+    db.add(user)
+    db.flush()
+    device = MobileDevice(
+        public_id="device-list", user_id=user.id, device_name="Ahmed Phone",
+        installation_id="devices-install", token_hash="devices-token",
+        sender_allowlist=["SNB"], status="ACTIVE",
+    )
+    db.add(device)
+    db.commit()
+
+    result = list_devices(db=db, user=user)
+
+    assert len(result) == 1
+    assert result[0]["public_id"] == "device-list"
+    assert result[0]["device_name"] == "Ahmed Phone"
+    assert result[0]["sender_allowlist"] == ["SNB"]
 
 
 def test_trusted_unparsed_message_is_preserved_for_future_reconciliation():

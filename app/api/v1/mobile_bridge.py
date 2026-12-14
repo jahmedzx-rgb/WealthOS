@@ -66,14 +66,6 @@ def _aware(value: datetime) -> datetime:
 
 
 def _serialize_device(device: MobileDevice) -> dict:
-    if accepted_inputs and any(
-        re.search(r"cash dividend|High-Yield payment", message.body, re.I)
-        for message, _, _ in accepted_messages
-    ):
-        first_date = min(received_at for _, received_at, _ in accepted_messages).date()
-        user = db.get(User, device.user_id)
-        if user is not None:
-            post_confirmed_distributions(since=first_date, db=db, user=user)
     return {
         "id": device.id,
         "public_id": device.public_id,
@@ -570,6 +562,14 @@ def ingest_messages(
             ))
         device.last_sync_at = now
         db.commit()
+    if accepted_inputs and any(
+        re.search(r"cash dividend|High-Yield payment", message.body, re.I)
+        for message, _, _ in accepted_messages
+    ):
+        first_date = min(received_at for _, received_at, _ in accepted_messages).date()
+        user = db.get(User, device.user_id)
+        if user is not None:
+            post_confirmed_distributions(since=first_date, db=db, user=user)
     return {
         "accepted": len(accepted_inputs),
         "captured": len(accepted_inputs) + len(unparsed_messages),
