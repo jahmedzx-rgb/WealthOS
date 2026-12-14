@@ -6,7 +6,7 @@ import re
 import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -418,6 +418,44 @@ def repair_incomplete_mobile_messages(
     return refresh_incomplete_mobile_operations(
         db=db, user=user, since=since, until=until, limit=limit,
     )
+
+
+@router.post("/messages/repair-operations")
+def repair_specific_mobile_operations(
+    operation_ids: list[int] = Body(embed=True, min_length=1, max_length=5000),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Repair exact visible review rows by ID; targeted-operation-ids-v1."""
+    rows = (db.query(ImportedOperation)
+        .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
+        .filter(
+            ImportBatch.user_id == user.id,
+            ImportedOperation.id.in_(set(operation_ids)),
+        )
+        .all())
+    refreshed_ids = []
+    unresolved_ids = []
+    for operation in rows:
+        evidence = (operation.source_text or "").split(" | ", 3)
+        body = evidence[3] if len(evidence) == 4 else operation.description or operation.source_text
+        normalized_body = normalize(body)
+        detected_amount = amount_from(normalized_body)
+        if detected_amount is None:
+            unresolved_ids.append(operation.id)
+            continue
+        operation.amount = detected_amount
+        if operation.currency is None:
+            operation.currency = currency_from(normalized_body)
+        refreshed_ids.append(operation.id)
+    db.commit()
+    return {
+        "requested": len(set(operation_ids)),
+        "found": len(rows),
+        "refreshed": len(refreshed_ids),
+        "refreshed_ids": refreshed_ids,
+        "unresolved_ids": unresolved_ids,
+    }
 
 
 @router.post("/messages/batch")
