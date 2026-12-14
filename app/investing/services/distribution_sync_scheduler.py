@@ -39,6 +39,9 @@ def sync_active_users() -> None:
             for user_id in user_ids:
                 try:
                     user = db.get(User, user_id)
+                    # Refresh market quotes first so portfolio values are current
+                    # even when the durable SMS repair pass has a large backlog.
+                    market_result = HostedMarketRefreshService(db, user_id).sync()
                     # Restore review operations from the durable mobile-message
                     # archive when a user removes imported Library documents.
                     # The repair is oldest-first, scoped to the approved
@@ -61,7 +64,6 @@ def sync_active_users() -> None:
                         since=date(2026, 11, 1),
                         limit=5000,
                     ) if user is not None else {"checked": 0, "refreshed": 0}
-                    market_result = HostedMarketRefreshService(db, user_id).sync()
                     result = DistributionTrackingService(db, user_id).sync()
                     # Reconcile exact broker-SMS receipts after provider
                     # discovery. This runs on Render at startup and every six
