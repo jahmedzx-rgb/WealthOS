@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.models.user import User
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
+from app.investing.services.hosted_market_refresh_service import HostedMarketRefreshService
 
 
 RIYADH = timezone(timedelta(hours=3), name="Asia/Riyadh")
@@ -33,12 +34,14 @@ class DailyRefreshService:
                 "reason": "already_refreshed_today",
             }
 
-        result = DistributionTrackingService(self.db, self.user_id).sync()
+        market_result = HostedMarketRefreshService(self.db, self.user_id).sync()
+        distribution_result = DistributionTrackingService(self.db, self.user_id).sync()
         user = self.db.get(User, self.user_id)
         user.last_daily_refresh_at = now
         self.db.commit()
         return {
             "refreshed": True,
             "last_refreshed_at": now,
-            "distributions": result,
+            "market_prices": market_result,
+            "distributions": distribution_result,
         }

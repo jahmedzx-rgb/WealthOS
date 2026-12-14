@@ -7,6 +7,7 @@ from sqlalchemy import text
 from app.core.models.user import User
 from app.database.engine import SessionLocal
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
+from app.investing.services.hosted_market_refresh_service import HostedMarketRefreshService
 
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,7 @@ POSTGRES_LOCK_KEY = 8_175_204_026
 
 
 def sync_active_users() -> None:
-    """Discover and post distributions on Render without relying on a browser session."""
+    """Refresh hosted investment data without relying on a browser session."""
     with SessionLocal() as db:
         is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
         lock_acquired = True
@@ -60,6 +61,7 @@ def sync_active_users() -> None:
                         since=date(2026, 11, 1),
                         limit=5000,
                     ) if user is not None else {"checked": 0, "refreshed": 0}
+                    market_result = HostedMarketRefreshService(db, user_id).sync()
                     result = DistributionTrackingService(db, user_id).sync()
                     # Reconcile exact broker-SMS receipts after provider
                     # discovery. This runs on Render at startup and every six
@@ -72,8 +74,8 @@ def sync_active_users() -> None:
                         user.last_daily_refresh_at = datetime.now(UTC)
                         db.commit()
                     logger.info(
-                        "Distribution synchronization completed for user %s: %s; SMS reparse: %s; incomplete SMS refresh: %s; SMS receipts: %s",
-                        user_id, result, reparsed, refreshed, receipts,
+                        "Investment synchronization completed for user %s: market prices: %s; distributions: %s; SMS reparse: %s; incomplete SMS refresh: %s; SMS receipts: %s",
+                        user_id, market_result, result, reparsed, refreshed, receipts,
                     )
                 except Exception:
                     db.rollback()
