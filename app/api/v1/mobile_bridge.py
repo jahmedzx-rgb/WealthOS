@@ -27,7 +27,7 @@ from app.investing.models.position import Position
 from app.investing.models.security import Security
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
-from app.mobile_bridge.parser import parse_financial_message
+from app.mobile_bridge.parser import amount_from, currency_from, normalize, parse_financial_message
 from app.mobile_bridge.schemas import DeviceSenderUpdate, MobileMessageBatch, PairingClaim, PairingCreate
 from app.mobile_bridge.senders import aliases_for, sender_is_allowed
 from app.security.web_auth import check_rate_limit, client_key, token_digest
@@ -336,25 +336,20 @@ def refresh_incomplete_mobile_operations(
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
             ImportBatch.user_id == user.id,
-            ImportBatch.status != "REMOVED",
-            ImportedOperation.status == "PENDING",
             ImportedOperation.amount.is_(None),
         )
         .order_by(ImportedOperation.id)
         .limit(limit)
         .all())
     refreshed = 0
-    in_range = 0
+    unresolved_ids = []
+    refreshed_ids = []
     for operation in rows:
         try:
             received_at = datetime.fromisoformat(operation.transaction_date or "")
         except ValueError:
-            continue
+            received_at = datetime.now(UTC)
         received_at = _aware(received_at)
-        local_date = received_at.astimezone().date()
-        if local_date < since or until is not None and local_date > until:
-            continue
-        in_range += 1
         evidence = (operation.source_text or "").split(" | ", 3)
         if len(evidence) == 4:
             sender, body = evidence[1], evidence[3]
@@ -362,20 +357,32 @@ def refresh_incomplete_mobile_operations(
             description = (operation.description or "").split(" · ", 1)
             sender = description[0]
             body = description[1] if len(description) == 2 else operation.source_text
-        parsed = parse_financial_message(sender, body, received_at)
-        if parsed is None or parsed.amount is None:
+        normalized_body = normalize(body or operation.description or operation.source_text)
+        parsed = parse_financial_message(sender, normalized_body, received_at)
+        detected_amount = parsed.amount if parsed is not None else amount_from(normalized_body)
+        if detected_amount is None:
+            unresolved_ids.append(operation.id)
             continue
-        operation.operation_type = parsed.operation_type
-        operation.description = parsed.description
-        operation.amount = parsed.amount
-        operation.currency = parsed.currency
-        operation.transaction_date = parsed.transaction_date
-        operation.card_last4 = parsed.card_last4
-        operation.confidence = parsed.confidence
-        operation.source_text = parsed.source_text
+        operation.amount = detected_amount
+        if parsed is not None:
+            operation.operation_type = parsed.operation_type
+            operation.description = parsed.description
+            operation.currency = parsed.currency
+            operation.card_last4 = parsed.card_last4
+            operation.confidence = parsed.confidence
+            operation.source_text = parsed.source_text
+        elif operation.currency is None:
+            operation.currency = currency_from(normalized_body)
         refreshed += 1
+        refreshed_ids.append(operation.id)
     db.commit()
-    return {"checked": in_range, "refreshed": refreshed, "remaining": in_range - refreshed}
+    return {
+        "checked": len(rows),
+        "refreshed": refreshed,
+        "remaining": len(rows) - refreshed,
+        "refreshed_ids": refreshed_ids,
+        "unresolved_ids": unresolved_ids,
+    }
 
 
 @router.post("/messages/reparse")
@@ -405,7 +412,7 @@ def repair_incomplete_mobile_messages(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Immediately repair pending rows with parser revision bidi-controls-v1."""
+    """Repair every amount-null row with parser revision direct-evidence-v2."""
     if until is not None and until < since:
         raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
     return refresh_incomplete_mobile_operations(

@@ -78,7 +78,10 @@ def test_incomplete_import_is_repaired_without_mobile_message_link():
 
     result = refresh_incomplete_mobile_operations(db=db, user=user, since=date(2026, 11, 1))
 
-    assert result == {"checked": 1, "refreshed": 1, "remaining": 0}
+    assert result["checked"] == 1
+    assert result["refreshed"] == 1
+    assert result["remaining"] == 0
+    assert result["refreshed_ids"] == [operation.id]
     assert db.get(ImportedOperation, operation.id).amount == Decimal("208.50")
 
 
