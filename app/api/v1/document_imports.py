@@ -148,7 +148,7 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
 
 
 @router.post("/batches", status_code=410)
-def reject_file_imports():
+def reject_file_imports(_user: User = Depends(current_user)):
     """File uploads are retired; the private SMS bridge calls save_batch internally."""
     raise HTTPException(status_code=410, detail="File importing is disabled. Operations are captured from the connected phone.")
 
