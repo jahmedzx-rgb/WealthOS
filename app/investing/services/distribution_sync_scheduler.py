@@ -42,6 +42,11 @@ def sync_active_users() -> None:
                     # Refresh market quotes first so portfolio values are current
                     # even when the durable SMS repair pass has a large backlog.
                     market_result = HostedMarketRefreshService(db, user_id).sync()
+                    logger.info(
+                        "Market price synchronization completed for user %s: %s",
+                        user_id,
+                        market_result,
+                    )
                     # Restore review operations from the durable mobile-message
                     # archive when a user removes imported Library documents.
                     # The repair is oldest-first, scoped to the approved
