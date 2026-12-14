@@ -15,6 +15,11 @@ from app.mobile_bridge.parser import amount_from, currency_from, normalize
 router = APIRouter(prefix="/imports", tags=["Document imports"])
 
 
+def public_operation_reference(operation_id: int) -> str:
+    """Return a permanent human-readable reference for an imported operation."""
+    return f"OP-{operation_id:09d}"
+
+
 def operation_identity(item) -> tuple:
     day, source = import_source_identity(item)
     return (item.operation_type.lower(), day, source)
@@ -85,7 +90,7 @@ def serialized_amount(item: ImportedOperation) -> float | None:
 
 def serialize_batch(batch: ImportBatch, operations=None):
     selected_operations = batch.operations if operations is None else operations
-    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
+    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_reference": public_operation_reference(item.id), "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
 
 
 def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
