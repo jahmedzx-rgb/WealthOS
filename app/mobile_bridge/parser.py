@@ -12,6 +12,13 @@ OTP_PATTERN = re.compile(r"otp|verification code|one.?time password|رمز (?:ا
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|USD|\$|⃁)", re.I)
+TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
+    r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
+    r"[^\d\n]{0,60}?"
+    r"(?:SAR|ر\.?س|USD|\$|⃁)\s*"
+    r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
+    re.I,
+)
 TRANSACTION_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     r"\s*(?:ب(?:مبلغ|قيمة)\s*)?"
@@ -76,7 +83,11 @@ def amount_from(value: str) -> Decimal | None:
     # Bank purchase messages often contain the purchase, fee and available
     # balance in the same SMS.  Prefer the number attached to the transaction
     # verb instead of rejecting the message as ambiguous or selecting a fee.
-    primary = TRANSACTION_AMOUNT_PATTERN.search(value)
+    # Some banks insert a merchant/channel phrase between the transaction
+    # verb and its currency (for example ``شراء إنترنت بـ SAR 208.50``).
+    # Prefer that first transaction-attached currency amount before looking at
+    # fees, statement totals, or available balances later in the SMS.
+    primary = TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value) or TRANSACTION_AMOUNT_PATTERN.search(value)
     if primary is not None:
         try:
             return Decimal(primary.group(1).replace(" ", "").replace(",", ""))

@@ -58,6 +58,21 @@ def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance(
     assert second is not None and second.amount == Decimal("208.50")
 
 
+def test_bsf_purchase_with_channel_phrase_uses_first_transaction_currency_amount():
+    internet = parse_financial_message(
+        "BSF",
+        "شراء إنترنت بـ SAR 208.50 رسوم العملية:0.00 من Glwrz بطاقة ائتمانية 4881* من خلال Apple Pay المبلغ الإجمالي المستحق SAR 10776.97 الرصيد المتوفر: SAR 1423.03",
+        datetime(2026, 12, 13, 22, 26, tzinfo=UTC),
+    )
+    point_of_sale = parse_financial_message(
+        "BSF",
+        "شراء عبر نقاط البيع بـ SAR 65.00 رسوم العملية:0.00 من Centrepoint Dana Mall بطاقة ائتمانية 4881* من خلال Mada Pay المبلغ الإجمالي المستحق SAR 10568.47 الرصيد المتوفر: SAR 1631.53",
+        datetime(2026, 12, 13, 21, 11, tzinfo=UTC),
+    )
+    assert internet is not None and internet.amount == Decimal("208.50")
+    assert point_of_sale is not None and point_of_sale.amount == Decimal("65.00")
+
+
 def test_incomplete_import_is_repaired_without_mobile_message_link():
     db = make_db()
     user = User(email="repair@example.com", full_name="Repair Test", is_active=True)
