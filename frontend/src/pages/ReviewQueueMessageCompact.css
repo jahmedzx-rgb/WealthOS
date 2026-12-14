@@ -1,0 +1,12 @@
+.review-queue__message {
+  width: fit-content;
+  max-width: min(78%, 680px);
+  margin-top: .34rem !important;
+  padding: .48rem .62rem !important;
+}
+
+@media (max-width: 760px) {
+  .review-queue__message {
+    max-width: 84%;
+  }
+}

@@ -8,6 +8,7 @@ import { repairIncompleteMobileMessages, repairSpecificMobileOperations, reparse
 import { formatDisplayInteger, formatDisplayNumber } from '../utils/localeFormat'
 import './ReviewQueuePage.css'
 import './ReviewQueueActions.css'
+import './ReviewQueueMessageCompact.css'
 
 type QueueItem=SavedImportOperation&{filename:string}
 const routeFor=(type:string)=>type==='Income'?'/operations/income':type==='Transfer'?'/operations/transfer':type==='Card payment'?'/operations/card-payment':type==='Trade'?'/operations/trade':type==='Expense'?'/operations/expense':type==='Deposit'?'/operations/deposit':type==='Property'?'/operations/property':'/operations'
