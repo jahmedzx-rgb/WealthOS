@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 import hmac
+import math
 import re
 import secrets
 import uuid
@@ -340,11 +341,14 @@ def refresh_incomplete_mobile_operations(
         .order_by(ImportedOperation.id)
         .limit(limit)
         .all())
-    rows = [
-        operation for operation in candidates
-        if operation.amount is None
-        or hasattr(operation.amount, "is_finite") and not operation.amount.is_finite()
-    ]
+    rows = []
+    for operation in candidates:
+        try:
+            missing = operation.amount is None or not math.isfinite(float(operation.amount))
+        except (TypeError, ValueError, OverflowError):
+            missing = True
+        if missing:
+            rows.append(operation)
     refreshed = 0
     unresolved_ids = []
     refreshed_ids = []

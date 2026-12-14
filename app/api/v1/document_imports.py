@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import math
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -44,16 +45,21 @@ def reminder_is_due(value: datetime) -> bool:
     return comparable <= datetime.now(UTC)
 
 
+def amount_is_missing(value) -> bool:
+    if value is None:
+        return True
+    try:
+        return not math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
 def repair_missing_batch_amounts(batches: list[ImportBatch]) -> int:
     """Repair missing/non-finite amounts before returning the review queue."""
     repaired = 0
     for batch in batches:
         for item in batch.operations:
-            amount_is_missing = (
-                item.amount is None
-                or hasattr(item.amount, "is_finite") and not item.amount.is_finite()
-            )
-            if not amount_is_missing:
+            if not amount_is_missing(item.amount):
                 continue
             evidence = (item.source_text or "").split(" | ", 3)
             body = evidence[3] if len(evidence) == 4 else item.description or item.source_text
@@ -69,8 +75,11 @@ def repair_missing_batch_amounts(batches: list[ImportBatch]) -> int:
 
 
 def serialized_amount(item: ImportedOperation) -> float | None:
-    if item.amount is None or hasattr(item.amount, "is_finite") and not item.amount.is_finite():
-        return None
+    if amount_is_missing(item.amount):
+        evidence = (item.source_text or "").split(" | ", 3)
+        body = evidence[3] if len(evidence) == 4 else item.description or item.source_text
+        detected = amount_from(normalize(body))
+        return float(detected) if detected is not None else None
     return float(item.amount)
 
 
@@ -141,7 +150,7 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
 
 @router.get("/batches/pending")
 def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Return pending batches after inline-amount-repair-v4."""
+    """Return pending batches after numeric-nan-repair-v5."""
     batches = db.query(ImportBatch).options(selectinload(ImportBatch.operations)).filter(ImportBatch.user_id == user.id, ImportBatch.status == "PENDING_REVIEW").order_by(ImportBatch.created_at.desc()).all()
     if repair_missing_batch_amounts(batches):
         db.commit()
