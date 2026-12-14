@@ -16,8 +16,8 @@
 .review-delete-modal > section > div p { font-size: .7rem; }
 .review-delete-modal footer button { font-size: .7rem; }
 
-.review-queue__table-wrap { width: 100%; overflow-x: auto; }
-.review-queue__table { width: 100%; min-width: 1060px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.review-queue__table-wrap { width: 100%; overflow-x: hidden; }
+.review-queue__table { width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .review-queue__table th { padding: .62rem .65rem; border-bottom: 1px solid #cbd7e6; background: var(--surface-secondary); color: var(--text-secondary); font-size: .67rem; font-weight: 800; text-align: start; white-space: nowrap; }
 .review-queue__table th:nth-child(1) { width: 100px; }
 .review-queue__table th:nth-child(2) { width: 78px; }
