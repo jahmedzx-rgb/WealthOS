@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -58,6 +59,8 @@ router = APIRouter(
     prefix="/investing",
     tags=["Investing"],
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ConfirmDistributionReceiptRequest(BaseModel):
@@ -646,6 +649,21 @@ def update_market_prices(
             status_code=502,
             detail=str(error),
         ) from error
+
+    if failed_security_ids:
+        logger.warning(
+            "Market price refresh partially failed for user %s: updated=%s failed=%s reasons=%s",
+            user.id,
+            len(market_prices),
+            len(failed_security_ids),
+            sorted(set(updater.last_failure_messages.values())),
+        )
+    else:
+        logger.info(
+            "Market price refresh completed for user %s: updated=%s failed=0",
+            user.id,
+            len(market_prices),
+        )
 
     return {
         "updated_count": len(market_prices),
