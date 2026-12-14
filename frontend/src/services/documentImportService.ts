@@ -1,4 +1,3 @@
-import { Workbook } from 'exceljs'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { recognize } from 'tesseract.js'
@@ -48,8 +47,7 @@ function amountFrom(text:string,cardLast4:string|null){
 function cardLast4From(text:string){const value=normalizeDigits(text);const match=value.match(/(?:visa|mastercard|mada|card|بطاقة|مدى)[^\n]{0,45}?(?:\*+|x+|•+|ending\s+in|تنتهي\s*(?:بـ|ب)?|رقم\s*)?\s*(\d{4})\b/i);return match?.[1]??null}
 export function operationsFromLines(lines:string[]):ExtractedOperation[]{return lines.map((line)=>normalizeDigits(line).replace(/\s+/g,' ').trim()).filter((line)=>line.length>2).map((line,index)=>{if(/(?:رصيد\s*(?:الافتتاح|الافتتاحي|الختام|الختامي)|opening\s+balance|closing\s+balance)/iu.test(line))return null;const cardLast4=cardLast4From(line);const type=classify(line);const date=line.match(datePattern)?.[0]??null;const smsEnvelope=/^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}\s*\|\s*[^|]+\s*\|/u.test(line);const amount=(!smsEnvelope?statementAmountFrom(line,type,date):null)??amountFrom(line,cardLast4);if(type==='Unclassified'&&amount===null)return null;const signals=Number(amount!==null)+Number(type!=='Unclassified')+Number(date!==null)+Number(cardLast4!==null);return{id:`extracted-${index}`,type,description:line.length>110?`${line.slice(0,107)}…`:line,amount,currency:currencyFrom(line),date,cardLast4,confidence:Math.min(96,45+signals*14),sourceText:line} satisfies ExtractedOperation}).filter((item):item is ExtractedOperation=>item!==null).slice(0,500)}
 
-function spreadsheetLines(workbook:Workbook){const lines:string[]=[];workbook.eachSheet((sheet)=>sheet.eachRow((row)=>{const values=(row.values as unknown[]).slice(1).map((value)=>{if(value&&typeof value==='object'&&'text'in value)return String((value as{text:unknown}).text);if(value instanceof Date)return value.toISOString().slice(0,10);return String(value??'')});if(values.some(Boolean))lines.push(values.join(' | '))}));return lines}
-async function legacyBinarySpreadsheetLines(buffer:ArrayBuffer){
+async function workbookSpreadsheetLines(buffer:ArrayBuffer){
   const{read:readWorkbook,utils:sheetUtils}=await import('xlsx')
   const workbook=readWorkbook(buffer,{type:'array',cellDates:true})
   const lines:string[]=[]
@@ -98,8 +96,7 @@ function linesFromMarkup(text:string){
 async function readSpreadsheet(file:File){
   const buffer=await file.arrayBuffer();const bytes=new Uint8Array(buffer)
   const isZip=startsWithBytes(bytes,[0x50,0x4b]);const isOle=startsWithBytes(bytes,[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])
-  if(isZip){const workbook=new Workbook();await workbook.xlsx.load(buffer);return spreadsheetLines(workbook)}
-  if(isOle){const lines=await legacyBinarySpreadsheetLines(buffer);if(lines.length)return lines;throw new Error('No readable rows were found in this legacy XLS workbook.')}
+  if(isZip||isOle){const lines=await workbookSpreadsheetLines(buffer);if(lines.length)return lines;throw new Error('No readable rows were found in this spreadsheet.')}
   const text=decodeLegacySpreadsheet(bytes).replace(/^\uFEFF/,'').trim()
   if(!text)throw new Error('The spreadsheet is empty or could not be decoded.')
   if(/<(?:!doctype|html|table|\?xml|workbook)/i.test(text)){const lines=linesFromMarkup(text);if(lines.length)return lines}
