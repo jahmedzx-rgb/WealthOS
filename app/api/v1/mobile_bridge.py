@@ -332,15 +332,19 @@ def refresh_incomplete_mobile_operations(
     body.  Read that evidence directly so incomplete rows are repairable even
     without the optional link.
     """
-    rows = (db.query(ImportedOperation)
+    candidates = (db.query(ImportedOperation)
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
             ImportBatch.user_id == user.id,
-            ImportedOperation.amount.is_(None),
         )
         .order_by(ImportedOperation.id)
         .limit(limit)
         .all())
+    rows = [
+        operation for operation in candidates
+        if operation.amount is None
+        or hasattr(operation.amount, "is_finite") and not operation.amount.is_finite()
+    ]
     refreshed = 0
     unresolved_ids = []
     refreshed_ids = []
@@ -412,7 +416,7 @@ def repair_incomplete_mobile_messages(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Repair every amount-null row with parser revision direct-evidence-v2."""
+    """Repair null and non-finite amounts with parser revision nonfinite-amount-v3."""
     if until is not None and until < since:
         raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
     return refresh_incomplete_mobile_operations(
