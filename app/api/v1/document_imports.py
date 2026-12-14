@@ -9,6 +9,7 @@ from app.document_imports.models import ImportBatch, ImportedOperation
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation
 from app.api.v1.account import current_user
 from app.core.models.user import User
+from app.mobile_bridge.parser import amount_from, currency_from, normalize
 
 router = APIRouter(prefix="/imports", tags=["Document imports"])
 
@@ -43,9 +44,39 @@ def reminder_is_due(value: datetime) -> bool:
     return comparable <= datetime.now(UTC)
 
 
+def repair_missing_batch_amounts(batches: list[ImportBatch]) -> int:
+    """Repair missing/non-finite amounts before returning the review queue."""
+    repaired = 0
+    for batch in batches:
+        for item in batch.operations:
+            amount_is_missing = (
+                item.amount is None
+                or hasattr(item.amount, "is_finite") and not item.amount.is_finite()
+            )
+            if not amount_is_missing:
+                continue
+            evidence = (item.source_text or "").split(" | ", 3)
+            body = evidence[3] if len(evidence) == 4 else item.description or item.source_text
+            normalized_body = normalize(body)
+            detected = amount_from(normalized_body)
+            if detected is None:
+                continue
+            item.amount = detected
+            if item.currency is None:
+                item.currency = currency_from(normalized_body)
+            repaired += 1
+    return repaired
+
+
+def serialized_amount(item: ImportedOperation) -> float | None:
+    if item.amount is None or hasattr(item.amount, "is_finite") and not item.amount.is_finite():
+        return None
+    return float(item.amount)
+
+
 def serialize_batch(batch: ImportBatch, operations=None):
     selected_operations = batch.operations if operations is None else operations
-    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_type": item.operation_type, "description": item.description, "amount": float(item.amount) if item.amount is not None else None, "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
+    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
 
 
 @router.post("/batches")
@@ -110,13 +141,18 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
 
 @router.get("/batches/pending")
 def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Return pending batches after inline-amount-repair-v4."""
     batches = db.query(ImportBatch).options(selectinload(ImportBatch.operations)).filter(ImportBatch.user_id == user.id, ImportBatch.status == "PENDING_REVIEW").order_by(ImportBatch.created_at.desc()).all()
+    if repair_missing_batch_amounts(batches):
+        db.commit()
     return [serialize_batch(batch) for batch in batches]
 
 
 @router.get("/batches")
 def all_batches(db: Session = Depends(get_db), user: User = Depends(current_user)):
     batches = db.query(ImportBatch).options(selectinload(ImportBatch.operations)).filter(ImportBatch.user_id == user.id, ImportBatch.status != "REMOVED").order_by(ImportBatch.created_at.desc()).all()
+    if repair_missing_batch_amounts(batches):
+        db.commit()
     return [serialize_batch(batch) for batch in batches]
 
 
