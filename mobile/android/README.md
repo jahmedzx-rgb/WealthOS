@@ -7,11 +7,11 @@ WealthOS Connect is the private mobile bridge for financial messages delivered t
 1. WealthOS creates a ten-minute pairing secret from **Settings → Mobile Connections**.
 2. The Android app scans the QR code and exchanges the one-time secret for a revocable device token.
 3. The token is stored using Android encrypted preferences.
-4. After the user enables notification access, the app reads new Google Messages notifications only, accepts configured sender IDs, rejects OTP messages on the phone, and sends financial messages over HTTPS.
+4. After the user enables notification access, the app reads new and still-active Google Messages notifications on the phone, accepts configured sender IDs, rejects OTP messages on the phone, and sends completed financial notifications over HTTPS.
 5. The server rejects duplicate source IDs and duplicate message fingerprints.
 6. Parsed operations enter the existing WealthOS review queue. They never post directly to the ledger.
 
-New messages trigger an immediate background sync, while WorkManager provides reliable offline retry. Historical messages are not read from the SMS database and can be backfilled separately through the WealthOS import review flow.
+New messages trigger an immediate background sync, including every message inside grouped notifications, while WorkManager provides reliable offline retry. Active notifications are re-read after listener reconnection and server fingerprints prevent duplicates. Historical messages outside active notifications are not read from the SMS database and can be backfilled separately through the WealthOS import review flow.
 
 ## Build
 

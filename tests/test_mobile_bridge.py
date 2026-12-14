@@ -44,6 +44,23 @@ def test_arabic_bank_message_is_parsed_without_otp_content():
     assert parse_financial_message("SNB", "رمز التحقق 1234 لا تشاركه", datetime.now(UTC)) is None
 
 
+def test_financial_otp_prompt_is_not_a_completed_operation():
+    body = "Reason: Pay bill Don't share OTP Code: 4561 Amount:SAR 208.50"
+    assert parse_financial_message("anb", body, datetime(2026, 12, 14, 14, tzinfo=UTC)) is None
+
+
+def test_financial_parser_is_sender_agnostic_for_approved_institutions():
+    for sender in ("SNB", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD"):
+        parsed = parse_financial_message(
+            sender,
+            "Purchase amount SAR 25.00 using card 7304",
+            datetime(2026, 12, 14, 14, tzinfo=UTC),
+        )
+        assert parsed is not None, sender
+        assert parsed.operation_type == "Expense"
+        assert parsed.amount == Decimal("25.00")
+
+
 def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance():
     first = parse_financial_message(
         "BSF",

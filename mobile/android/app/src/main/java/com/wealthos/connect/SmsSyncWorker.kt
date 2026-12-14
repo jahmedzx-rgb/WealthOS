@@ -55,7 +55,7 @@ class SmsSyncWorker(context: Context, params: WorkerParameters): CoroutineWorker
                 )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("wealthos-message-${record.sourceId.hashCode()}", ExistingWorkPolicy.KEEP, request)
+            WorkManager.getInstance(context).enqueueUniqueWork("wealthos-message-${record.sourceId}", ExistingWorkPolicy.KEEP, request)
         }
     }
 }
