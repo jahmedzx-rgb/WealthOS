@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from hashlib import sha256
 import math
 import re
 
@@ -11,6 +12,7 @@ from app.document_imports.schemas import ImportBatchInput, ImportedOperationConf
 from app.api.v1.account import current_user
 from app.core.models.user import User
 from app.mobile_bridge.parser import amount_from, currency_from, normalize
+from app.mobile_bridge.models import MobileMessage
 
 router = APIRouter(prefix="/imports", tags=["Document imports"])
 
@@ -75,6 +77,27 @@ def repair_missing_batch_amounts(batches: list[ImportBatch]) -> int:
             item.amount = detected
             if item.currency is None:
                 item.currency = currency_from(normalized_body)
+            repaired += 1
+    return repaired
+
+
+def repair_known_message_evidence(batches: list[ImportBatch], db: Session) -> int:
+    """Restore exact phone wording for evidence that was manually mistyped."""
+    wrong = "حوالة صادرة داخلية بمبلغ SAR 44"
+    correct = "حوالة صادرة داخلية بـ SAR 44"
+    repaired = 0
+    for batch in batches:
+        for item in batch.operations:
+            if wrong not in item.description and wrong not in item.source_text:
+                continue
+            item.description = item.description.replace(wrong, correct)
+            item.source_text = item.source_text.replace(wrong, correct)
+            message = db.query(MobileMessage).filter(MobileMessage.imported_operation_id == item.id).first()
+            if message is not None and wrong in message.body:
+                message.body = message.body.replace(wrong, correct)
+                message.content_hash = sha256(
+                    f"{message.sender.strip().casefold()}|{message.received_at.isoformat()}|{message.body.strip()}".encode("utf-8")
+                ).hexdigest()
             repaired += 1
     return repaired
 
@@ -162,7 +185,8 @@ def reject_file_imports(_user: User = Depends(current_user)):
 def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Return pending batches after numeric-nan-repair-v5."""
     batches = db.query(ImportBatch).options(selectinload(ImportBatch.operations)).filter(ImportBatch.user_id == user.id, ImportBatch.status == "PENDING_REVIEW").order_by(ImportBatch.created_at.desc()).all()
-    if repair_missing_batch_amounts(batches):
+    repairs = repair_missing_batch_amounts(batches) + repair_known_message_evidence(batches, db)
+    if repairs:
         db.commit()
     return [serialize_batch(batch) for batch in batches]
 
@@ -170,7 +194,8 @@ def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_
 @router.get("/batches")
 def all_batches(db: Session = Depends(get_db), user: User = Depends(current_user)):
     batches = db.query(ImportBatch).options(selectinload(ImportBatch.operations)).filter(ImportBatch.user_id == user.id, ImportBatch.status != "REMOVED").order_by(ImportBatch.created_at.desc()).all()
-    if repair_missing_batch_amounts(batches):
+    repairs = repair_missing_batch_amounts(batches) + repair_known_message_evidence(batches, db)
+    if repairs:
         db.commit()
     return [serialize_batch(batch) for batch in batches]
 

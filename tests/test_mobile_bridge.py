@@ -44,6 +44,14 @@ def test_arabic_bank_message_is_parsed_without_otp_content():
     assert parse_financial_message("SNB", "رمز التحقق 1234 لا تشاركه", datetime.now(UTC)) is None
 
 
+def test_review_evidence_preserves_the_exact_phone_message_text():
+    body = "حوالة صادرة داخلية بـ SAR 44 لـ*0005 سليمان سليمان 12:34 14/12/26"
+    parsed = parse_financial_message("SNB-AlAhli", body, datetime(2026, 12, 14, 9, 34, tzinfo=UTC))
+    assert parsed is not None
+    assert parsed.description == f"SNB-AlAhli · {body}"
+    assert parsed.source_text.endswith(f" | {body}")
+
+
 def test_financial_otp_prompt_is_not_a_completed_operation():
     body = "Reason: Pay bill Don't share OTP Code: 4561 Amount:SAR 208.50"
     assert parse_financial_message("anb", body, datetime(2026, 12, 14, 14, tzinfo=UTC)) is None
