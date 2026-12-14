@@ -1,5 +1,6 @@
 import {
   BrowserRouter,
+  Navigate,
   Route,
   Routes,
   useLocation,
@@ -34,7 +35,6 @@ const BrokersPage=lazy(()=>import('./pages/BrokersPage'))
 const DataAccountSettingsPage=lazy(()=>import('./pages/DataAccountSettingsPage'))
 const MobileConnectionsPage=lazy(()=>import('./pages/MobileConnectionsPage'))
 const SearchResultsPage=lazy(()=>import('./pages/SearchResultsPage'))
-const LibraryPage=lazy(()=>import('./pages/LibraryPage'))
 const SystemIndexPage=lazy(()=>import('./pages/SystemIndexPage'))
 const DepositsPage=lazy(()=>import('./pages/DepositsPage'))
 const CashPage=lazy(()=>import('./pages/CashPage'))
@@ -80,7 +80,6 @@ const PAGE_TITLES: Array<[RegExp, string]> = [
   [/^\/activity\/[^/]+\/?$/, 'Activity Details'],
   [/^\/activity\/?$/, 'Recent Activity'],
   [/^\/search\/?$/, 'Search'],
-  [/^\/library\/?$/, 'Library'],
   [/^\/index\/?$/, 'Index'],
   [/^\/bank-accounts\/?$/, 'Bank Accounts'],
   [/^\/e-wallets\/new\/?$/, 'New E-Wallet'],
@@ -223,7 +222,7 @@ export default function AppRouter() {
           <Route path="/activity" element={<RecentActivityPage />} />
           <Route path="/activity/:entryId" element={<JournalEntryDetailsPage />} />
           <Route path="/search" element={<SearchResultsPage />} />
-          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library" element={<Navigate to="/accounting/review-queue" replace />} />
           <Route path="/index" element={<SystemIndexPage />} />
           <Route path="/bank-accounts" element={<ModulePage module="banking" />} />
           <Route path="/e-wallets" element={<DigitalWalletsPage />} />

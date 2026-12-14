@@ -1,5 +1,5 @@
 
-import { ArrowUpRight, BookOpen, BriefcaseBusiness, Building2, CreditCard, FileClock, Landmark, LibraryBig, ListTree, Search, Settings, Sprout, WalletCards } from 'lucide-react'
+import { ArrowUpRight, BookOpen, BriefcaseBusiness, Building2, CreditCard, FileClock, Landmark, ListTree, Search, Settings, Sprout, WalletCards } from 'lucide-react'
 import { useEffect, useMemo, useState, type ElementType, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/ui/PageHeader'
@@ -24,7 +24,6 @@ const destinations:SearchItem[]=[
   {id:'page-ledger',title:'General Ledger',description:'Every posted debit and credit.',category:'Page',route:'/accounting/ledger',keywords:'ledger debit credit دفتر استاذ مدين دائن',icon:BookOpen},
   {id:'page-journals',title:'Journal Entries',description:'Balanced entries created by posted operations.',category:'Page',route:'/accounting/journals',keywords:'journal entry قيد قيود يومية',icon:BookOpen},
   {id:'page-reporting',title:'Reporting',description:'Live financial reports generated from posted entries.',category:'Page',route:'/reporting',keywords:'report statement تقرير تقارير قوائم',icon:FileClock},
-  {id:'page-library',title:'Library',description:'Documents analyzed by WealthOS and their extracted operations.',category:'Page',route:'/library',keywords:'library document file upload import مكتبة مستند ملف رفع استيراد',icon:LibraryBig},
   {id:'page-index',title:'Index',description:'Every WealthOS page and financial operation in one place.',category:'Page',route:'/index',keywords:'index directory navigation links pages operations فهرس دليل روابط صفحات عمليات',icon:ListTree},
   {id:'page-settings',title:'Settings',description:'Profile, currencies, security, backup, and account controls.',category:'Page',route:'/settings',keywords:'settings currency profile security إعدادات عملة ملف أمان',icon:Settings},
 ]

@@ -88,7 +88,6 @@ def serialize_batch(batch: ImportBatch, operations=None):
     return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
 
 
-@router.post("/batches")
 def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     confirmed = (db.query(ImportedOperation).join(ImportBatch).filter(ImportBatch.user_id == user.id, ImportedOperation.status == "CONFIRMED").all())
     confirmed_by_identity = {operation_identity(item): item for item in confirmed}
@@ -146,6 +145,12 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
     db.commit()
     db.refresh(batch)
     return serialize_batch(batch, refreshed_or_new)
+
+
+@router.post("/batches", status_code=410)
+def reject_file_imports():
+    """File uploads are retired; the private SMS bridge calls save_batch internally."""
+    raise HTTPException(status_code=410, detail="File importing is disabled. Operations are captured from the connected phone.")
 
 
 @router.get("/batches/pending")

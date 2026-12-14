@@ -1,10 +1,12 @@
 from decimal import Decimal
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import app.database.model_registry  # noqa: F401
-from app.api.v1.document_imports import delete_batch, pending_batches, save_batch
+from app.api.v1.document_imports import delete_batch, pending_batches, reject_file_imports, save_batch
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
@@ -19,6 +21,12 @@ def make_db():
 
 def operation(source_text: str, amount: str = "961.67"):
     return ImportedOperationInput(operation_type="Trade", description=source_text, amount=Decimal(amount), transaction_date="03/03/2026", confidence=90, source_text=source_text)
+
+
+def test_direct_file_import_endpoint_is_retired():
+    with pytest.raises(HTTPException) as error:
+        reject_file_imports()
+    assert error.value.status_code == 410
 
 
 def test_reimported_confirmed_operation_is_marked_duplicate():

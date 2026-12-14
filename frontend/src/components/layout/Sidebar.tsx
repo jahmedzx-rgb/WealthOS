@@ -18,7 +18,6 @@ import {
   Inbox,
   Moon,
   Sun,
-  LibraryBig,
   ListTree,
   Sprout,
   WalletCards,
@@ -91,11 +90,6 @@ const navigationItems = [
     path: '/reporting',
   },
   {
-    label: 'Library',
-    icon: LibraryBig,
-    path: '/library',
-  },
-  {
     label: 'Index',
     icon: ListTree,
     path: '/index',
@@ -110,8 +104,8 @@ const navigationItems = [
 const navigationSections = [
   { label: 'Workspace', items: navigationItems.slice(0, 2) },
   { label: 'Wealth', items: navigationItems.slice(2, 8) },
-  { label: 'Intelligence', items: navigationItems.slice(8, 10) },
-  { label: 'System', items: navigationItems.slice(10) },
+  { label: 'Intelligence', items: navigationItems.slice(8, 9) },
+  { label: 'System', items: navigationItems.slice(9) },
 ]
 
 export default function Sidebar({
