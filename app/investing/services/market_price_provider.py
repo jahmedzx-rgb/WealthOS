@@ -34,6 +34,16 @@ class YahooMarketPriceProvider:
 
     def __init__(self, timeout_seconds: float = 10.0):
         self.timeout_seconds = timeout_seconds
+        # Yahoo increasingly rejects anonymous chart requests from shared
+        # hosting IPs.  Keep one cookie/crumb session per refresh run and
+        # serialize its requests so a portfolio does not look like a burst of
+        # unrelated clients (which otherwise produces HTTP 429 for every
+        # holding on Render).
+        self._session_lock = Lock()
+        self._cookie_jar = CookieJar()
+        self._opener = build_opener(HTTPCookieProcessor(self._cookie_jar))
+        self._crumb: str | None = None
+        self._last_request_started_at: float | None = None
 
     def get_latest(self, symbol: str) -> MarketQuote:
         normalized_symbol = _normalize_symbol(symbol)
@@ -47,9 +57,8 @@ class YahooMarketPriceProvider:
             }
         )
 
-        payload = _load_json(
+        payload = self._load_yahoo_json(
             url=f"{self.BASE_URL}/{normalized_symbol}?{query}",
-            timeout_seconds=self.timeout_seconds,
             symbol=normalized_symbol,
         )
 
@@ -104,9 +113,8 @@ class YahooMarketPriceProvider:
         underlying, expiration, option_type, strike = option
         expiry_timestamp = int(datetime.combine(expiration, time.min, tzinfo=timezone.utc).timestamp())
         query = urlencode({"date": expiry_timestamp})
-        payload = _load_yahoo_options_json(
+        payload = self._load_yahoo_json(
             f"{self.OPTIONS_URL}/{underlying}?{query}",
-            timeout_seconds=self.timeout_seconds,
             symbol=normalized_symbol,
         )
         try:
@@ -151,7 +159,10 @@ class YahooMarketPriceProvider:
         start = datetime.combine(month_start - timedelta(days=5), time.min, tzinfo=timezone.utc)
         end = datetime.combine(on_date + timedelta(days=2), time.min, tzinfo=timezone.utc)
         query = urlencode({"interval": "1d", "period1": int(start.timestamp()), "period2": int(end.timestamp())})
-        payload = _load_json(f"{self.BASE_URL}/{normalized_symbol}?{query}", self.timeout_seconds, normalized_symbol)
+        payload = self._load_yahoo_json(
+            f"{self.BASE_URL}/{normalized_symbol}?{query}",
+            normalized_symbol,
+        )
         try:
             chart = payload["chart"]
             if chart.get("error"):
@@ -180,6 +191,92 @@ class YahooMarketPriceProvider:
             raise MarketPriceProviderError(f"Provider returned invalid historical prices for {normalized_symbol}.") from error
         _validate_price(price, normalized_symbol)
         return MarketQuote(price=price, price_date=datetime.combine(price_date, time(23, 59, 59)))
+
+    def _load_yahoo_json(self, url: str, symbol: str) -> dict:
+        headers = {
+            "Accept": "application/json,text/plain,*/*",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 Chrome/130 Safari/537.36"
+            ),
+        }
+        with self._session_lock:
+            last_error = None
+            for attempt in range(3):
+                try:
+                    if not self._crumb:
+                        self._refresh_session_locked(headers)
+                    self._wait_for_request_slot_locked()
+                    separator = "&" if "?" in url else "?"
+                    request_url = f"{url}{separator}{urlencode({'crumb': self._crumb})}"
+                    with self._opener.open(
+                        Request(request_url, headers=headers),
+                        timeout=self.timeout_seconds,
+                    ) as response:
+                        payload = json.load(response)
+                    if not isinstance(payload, dict):
+                        raise MarketPriceProviderError(
+                            f"Yahoo Finance returned an invalid response for {symbol}."
+                        )
+                    return payload
+                except HTTPError as error:
+                    last_error = error
+                    if error.code not in {401, 429} and not 500 <= error.code < 600:
+                        break
+                    # A crumb is tied to its cookie.  Recreate both before the
+                    # retry instead of repeatedly sending the rejected pair.
+                    self._reset_session_locked()
+                except (URLError, TimeoutError, json.JSONDecodeError) as error:
+                    last_error = error
+                if attempt < 2:
+                    sleep(0.35 * (2 ** attempt))
+            raise MarketPriceProviderError(
+                f"Could not fetch Yahoo Finance market price for {symbol}."
+            ) from last_error
+
+    def _refresh_session_locked(self, headers: dict[str, str]) -> None:
+        try:
+            try:
+                with self._opener.open(
+                    Request("https://fc.yahoo.com", headers=headers),
+                    timeout=self.timeout_seconds,
+                ):
+                    pass
+            except HTTPError as error:
+                # Yahoo deliberately returns 404 here while setting the cookie.
+                if error.code not in {401, 404}:
+                    raise
+            with self._opener.open(
+                Request(
+                    "https://query1.finance.yahoo.com/v1/test/getcrumb",
+                    headers=headers,
+                ),
+                timeout=self.timeout_seconds,
+            ) as response:
+                crumb = response.read().decode("utf-8").strip()
+        except (HTTPError, URLError, TimeoutError) as error:
+            raise MarketPriceProviderError(
+                "Could not establish a Yahoo Finance quote session."
+            ) from error
+        if not crumb:
+            raise MarketPriceProviderError(
+                "Yahoo Finance did not issue a quote session."
+            )
+        self._crumb = crumb
+
+    def _reset_session_locked(self) -> None:
+        self._cookie_jar = CookieJar()
+        self._opener = build_opener(HTTPCookieProcessor(self._cookie_jar))
+        self._crumb = None
+
+    def _wait_for_request_slot_locked(self) -> None:
+        # A short gap is enough to prevent the 20+ holding refresh from being
+        # classified as a request burst while keeping the page responsive.
+        if self._last_request_started_at is not None:
+            remaining = 0.15 - (monotonic() - self._last_request_started_at)
+            if remaining > 0:
+                sleep(remaining)
+        self._last_request_started_at = monotonic()
 
 
 class SahmkMarketPriceProvider:
@@ -513,43 +610,6 @@ def _load_json(
             f"Provider returned an invalid response for {symbol}."
         )
 
-    return payload
-
-
-def _load_yahoo_options_json(url: str, *, timeout_seconds: float, symbol: str) -> dict:
-    """Yahoo's option-chain endpoint requires the cookie/crumb session used by its finance site."""
-    cookie_jar = CookieJar()
-    opener = build_opener(HTTPCookieProcessor(cookie_jar))
-    headers = {
-        "Accept": "application/json,text/plain,*/*",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36",
-    }
-    try:
-        try:
-            with opener.open(Request("https://fc.yahoo.com", headers=headers), timeout=timeout_seconds):
-                pass
-        except HTTPError as error:
-            # Yahoo commonly uses a 404 response here while still setting the session cookie.
-            if error.code not in {401, 404}:
-                raise
-        with opener.open(Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers=headers), timeout=timeout_seconds) as response:
-            crumb = response.read().decode("utf-8").strip()
-        if not crumb:
-            raise MarketPriceProviderError(f"Yahoo Finance did not issue an options quote session for {symbol}.")
-        separator = "&" if "?" in url else "?"
-        request_url = f"{url}{separator}{urlencode({'crumb': crumb})}"
-        with opener.open(Request(request_url, headers=headers), timeout=timeout_seconds) as response:
-            payload = json.load(response)
-    except MarketPriceProviderError:
-        raise
-    except HTTPError as error:
-        if error.code == 401:
-            raise MarketPriceProviderError(f"Yahoo Finance rejected the options quote request for {symbol}.") from error
-        raise MarketPriceProviderError(f"Could not fetch the Yahoo Finance option chain for {symbol} (HTTP {error.code}).") from error
-    except (URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise MarketPriceProviderError(f"Could not fetch the Yahoo Finance option chain for {symbol}.") from error
-    if not isinstance(payload, dict):
-        raise MarketPriceProviderError(f"Yahoo Finance returned an invalid option chain for {symbol}.")
     return payload
 
 

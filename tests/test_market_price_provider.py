@@ -20,9 +20,10 @@ from app.investing.services.market_price_provider import (
 
 
 def test_yahoo_provider_returns_latest_quote(monkeypatch):
+    provider = YahooMarketPriceProvider()
     monkeypatch.setattr(
-        market_price_provider,
-        "_load_json",
+        provider,
+        "_load_yahoo_json",
         Mock(
             return_value={
                 "chart": {
@@ -40,7 +41,7 @@ def test_yahoo_provider_returns_latest_quote(monkeypatch):
         ),
     )
 
-    quote = YahooMarketPriceProvider().get_latest(" aapl ")
+    quote = provider.get_latest(" aapl ")
 
     assert quote == MarketQuote(
         price=Decimal("231.45"),
@@ -50,9 +51,10 @@ def test_yahoo_provider_returns_latest_quote(monkeypatch):
 
 def test_yahoo_provider_returns_last_trading_close_in_requested_month(monkeypatch):
     close_dates = [datetime(2026, 9, day, 20, tzinfo=timezone.utc) for day in (29, 30)]
+    provider = YahooMarketPriceProvider()
     monkeypatch.setattr(
-        market_price_provider,
-        "_load_json",
+        provider,
+        "_load_yahoo_json",
         Mock(return_value={"chart": {"error": None, "result": [{
             "meta": {"exchangeTimezoneName": "America/New_York"},
             "timestamp": [int(item.timestamp()) for item in close_dates],
@@ -60,15 +62,16 @@ def test_yahoo_provider_returns_last_trading_close_in_requested_month(monkeypatc
         }]}}),
     )
 
-    quote = YahooMarketPriceProvider().get_historical_close("AAPL", date(2026, 9, 30))
+    quote = provider.get_historical_close("AAPL", date(2026, 9, 30))
 
     assert quote == MarketQuote(Decimal("43.25"), datetime(2026, 9, 30, 23, 59, 59))
 
 
 def test_yahoo_provider_does_not_substitute_a_previous_month_close(monkeypatch):
+    provider = YahooMarketPriceProvider()
     monkeypatch.setattr(
-        market_price_provider,
-        "_load_json",
+        provider,
+        "_load_yahoo_json",
         Mock(return_value={"chart": {"error": None, "result": [{
             "meta": {"exchangeTimezoneName": "America/New_York"},
             "timestamp": [int(datetime(2026, 8, 31, 20, tzinfo=timezone.utc).timestamp())],
@@ -77,7 +80,7 @@ def test_yahoo_provider_does_not_substitute_a_previous_month_close(monkeypatch):
     )
 
     with pytest.raises(MarketPriceProviderError, match="No historical close"):
-        YahooMarketPriceProvider().get_historical_close("AAPL", date(2026, 9, 30))
+        provider.get_historical_close("AAPL", date(2026, 9, 30))
 
 
 def test_yahoo_request_retries_rate_limit_responses(monkeypatch):
