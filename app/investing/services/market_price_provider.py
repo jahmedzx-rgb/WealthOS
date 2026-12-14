@@ -31,6 +31,8 @@ class MarketPriceProvider(Protocol):
 class YahooMarketPriceProvider:
     BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
     OPTIONS_URL = "https://query1.finance.yahoo.com/v7/finance/options"
+    PUBLIC_HOST = "query2.finance.yahoo.com"
+    supports_parallel_quotes = True
 
     def __init__(self, timeout_seconds: float = 10.0):
         self.timeout_seconds = timeout_seconds
@@ -200,6 +202,25 @@ class YahooMarketPriceProvider:
                 "AppleWebKit/537.36 Chrome/130 Safari/537.36"
             ),
         }
+
+        # The public query2 chart endpoint still accepts ordinary browser-like
+        # requests without a crumb.  Try it before entering the serialized
+        # cookie/crumb path: shared cloud hosts can be blocked on fc.yahoo.com
+        # even while query2 itself remains reachable.  Keeping this attempt
+        # outside the session lock also lets a portfolio refresh fetch several
+        # independent quotes concurrently instead of timing out the page.
+        public_url = url.replace("query1.finance.yahoo.com", self.PUBLIC_HOST)
+        try:
+            with self._opener.open(
+                Request(public_url, headers=headers),
+                timeout=self.timeout_seconds,
+            ) as response:
+                payload = json.load(response)
+            if isinstance(payload, dict):
+                return payload
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError):
+            pass
+
         with self._session_lock:
             last_error = None
             for attempt in range(3):
@@ -326,6 +347,8 @@ class SahmkMarketPriceProvider:
 
 class MarketPriceProviderRouter:
     """Route Saudi-listed instruments to their dedicated provider."""
+
+    supports_parallel_quotes = True
 
     def __init__(self, default: MarketPriceProvider, saudi: MarketPriceProvider):
         self.default = default

@@ -99,7 +99,13 @@ class MarketPriceUpdater:
                 quote = self.provider.get_latest(symbol)
             return security.id, quote
 
-        if isinstance(self.provider, YahooMarketPriceProvider) and len(securities) > 1:
+        if (
+            (
+                isinstance(self.provider, YahooMarketPriceProvider)
+                or getattr(self.provider, "supports_parallel_quotes", False)
+            )
+            and len(securities) > 1
+        ):
             with ThreadPoolExecutor(max_workers=min(5, len(securities))) as executor:
                 futures = {executor.submit(fetch, security): security.id for security in securities}
                 for future in as_completed(futures):

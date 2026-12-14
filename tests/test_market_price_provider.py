@@ -93,6 +93,27 @@ def test_yahoo_request_retries_rate_limit_responses(monkeypatch):
     assert request.call_count == 2
 
 
+def test_yahoo_provider_prefers_public_query2_without_creating_crumb_session(monkeypatch):
+    response = BytesIO(b'{"chart":{"error":null,"result":[]}}')
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    provider = YahooMarketPriceProvider()
+    open_request = Mock(return_value=response)
+    monkeypatch.setattr(provider._opener, "open", open_request)
+    refresh_session = Mock()
+    monkeypatch.setattr(provider, "_refresh_session_locked", refresh_session)
+
+    payload = provider._load_yahoo_json(
+        "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d&range=1d",
+        "NVDA",
+    )
+
+    assert payload == {"chart": {"error": None, "result": []}}
+    assert open_request.call_count == 1
+    assert "query2.finance.yahoo.com" in open_request.call_args.args[0].full_url
+    refresh_session.assert_not_called()
+
+
 def test_fallback_provider_does_not_call_fallback_when_primary_succeeds():
     quote = MarketQuote(
         price=Decimal("231.45"),
