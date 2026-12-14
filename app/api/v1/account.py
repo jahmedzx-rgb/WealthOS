@@ -10,6 +10,7 @@ from app.core.models import Entity, User
 from app.database.engine import get_db
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.investing.models import Broker, Portfolio, PortfolioValuationSnapshot, Position, Trade
+from app.investing.services.daily_refresh_service import DailyRefreshService
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
 from app.core.settings import settings
 from app.security.local_lock import (
@@ -197,6 +198,14 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not user.setup_completed:
         raise HTTPException(status_code=423, detail="Local setup is required.")
     return user
+
+
+@router.post("/daily-refresh")
+def daily_refresh(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return DailyRefreshService(db, user.id).run()
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def rows(query):

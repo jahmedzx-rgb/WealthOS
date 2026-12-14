@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date
+from datetime import UTC, date, datetime
 
 from sqlalchemy import text
 
@@ -68,6 +68,9 @@ def sync_active_users() -> None:
                     receipts = post_confirmed_distributions(
                         since=date(2026, 11, 1), db=db, user=user,
                     ) if user is not None else {"posted": 0, "skipped": 0}
+                    if user is not None:
+                        user.last_daily_refresh_at = datetime.now(UTC)
+                        db.commit()
                     logger.info(
                         "Distribution synchronization completed for user %s: %s; SMS reparse: %s; incomplete SMS refresh: %s; SMS receipts: %s",
                         user_id, result, reparsed, refreshed, receipts,

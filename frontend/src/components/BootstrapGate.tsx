@@ -1,10 +1,24 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { useLanguage } from '../context/LanguageContext'
 import SetupGate from './SetupGate'
 import wealthosIcon from '../../../assets/branding/wealthos-app-icon.svg'
 
 const API = '/api/v1'
+
+async function refreshForToday() {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 90_000)
+  const csrf = document.cookie.split('; ').find(value => value.startsWith('__Host-wealthos-csrf='))?.split('=')[1]
+  try {
+    await fetch(`${API}/account/daily-refresh`, {
+      method: 'POST', credentials: 'same-origin', signal: controller.signal,
+      headers: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
+    })
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
 
 export default function BootstrapGate({ children }: { children: ReactNode }) {
   const { direction } = useLanguage()
@@ -20,18 +34,21 @@ export default function BootstrapGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const probe = () => {
+  const probe = useCallback(() => {
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 12000)
-    return fetch(`${API}/account/me`, { credentials: 'same-origin', signal: controller.signal }).then(response => {
-      if (response.ok) setMode('ready')
+    return fetch(`${API}/account/me`, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal }).then(async response => {
+      if (response.ok) {
+        await refreshForToday().catch(() => undefined)
+        setMode('ready')
+      }
       else if (response.status === 401) setMode('auth')
       else if (response.status === 423) setMode('local')
       else setMode('error')
     }).catch(() => setMode('error')).finally(() => window.clearTimeout(timeout))
-  }
+  }, [])
 
-  useEffect(() => { probe() }, [])
+  useEffect(() => { probe() }, [probe])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -75,7 +92,7 @@ export default function BootstrapGate({ children }: { children: ReactNode }) {
 
   if (mode === 'local') return <SetupGate>{children}</SetupGate>
   if (mode === 'ready') return children
-  if (mode === 'loading') return <div className="app-route-loading">{direction === 'rtl' ? 'جارٍ تحضير WealthOS…' : 'Preparing WealthOS…'}</div>
+  if (mode === 'loading') return <div className="app-route-loading">{direction === 'rtl' ? 'جارٍ تحديث وتحضير WealthOS…' : 'Refreshing and preparing WealthOS…'}</div>
   if (mode === 'error') return <div className="app-route-loading">{direction === 'rtl' ? 'الخدمة لا تستجيب.' : 'The service is not responding.'}<button type="button" onClick={() => { setMode('loading'); void probe() }} style={{ display: 'block', margin: '12px auto' }}>{direction === 'rtl' ? 'إعادة المحاولة' : 'Retry'}</button></div>
 
   if (replacementCode) return <main className="setup-wizard" dir={direction}><section className="setup-wizard__card"><header><img className="setup-wizard__brand" src={wealthosIcon} alt="WealthOS"/><div><small>PRIVATE WEALTH WORKSPACE</small><h1>{direction === 'rtl' ? 'احفظ رمز الاسترداد الجديد' : 'Save your new recovery code'}</h1></div></header><div className="setup-wizard__body"><p>{direction === 'rtl' ? 'يظهر هذا الرمز مرة واحدة. احفظه في مكان آمن لاستخدامه إذا نسيت كلمة المرور مرة أخرى.' : 'This code is shown once. Store it safely so you can recover the account again.'}</p><div className="setup-wizard__notice"><strong dir="ltr">{replacementCode}</strong></div></div><footer><button type="button" onClick={() => void probe()}>{direction === 'rtl' ? 'حفظته، المتابعة' : 'I saved it, continue'}</button></footer></section></main>

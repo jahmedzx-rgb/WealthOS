@@ -26,6 +26,7 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC), nullable=False)
+    last_daily_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     quick_action_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     read_notification_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]", nullable=False)
     theme: Mapped[str | None] = mapped_column(String(10), nullable=True)

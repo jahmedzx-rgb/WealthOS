@@ -12,7 +12,6 @@ import AppLayout from './components/layout/AppLayout'
 import BetaProfileInitializer from './components/BetaProfileInitializer'
 import BootstrapGate from './components/BootstrapGate'
 import { useLanguage } from './context/LanguageContext'
-import { syncDistributionAnnouncements } from './services/notificationService'
 
 const OperationWorkspacePage=lazy(()=>import('./pages/OperationWorkspacePage'))
 const OperationsCatalogPage=lazy(()=>import('./pages/OperationsCatalogPage'))
@@ -152,32 +151,6 @@ export default function AppRouter() {
       ;['alinma-capital','alkhabeer-capital','alkhabeer-global','rajhi-capital','snb-capital'].forEach(name=>{const image=new Image();image.src=`/brokers/${name}.png?v=local-20260924`})
     }, 1_500)
     return () => window.clearTimeout(timer)
-  }, [])
-  useEffect(() => {
-    // Bump the cadence key whenever the server-side settlement policy changes,
-    // so every signed-in browser performs one fresh sync after deployment.
-    const key = 'wealthos:distribution-sync-next-at:v3'
-    const now = Date.now()
-    try {
-      if (Number(localStorage.getItem(key) ?? 0) > now) return
-    } catch {
-      // A blocked local cache must not prevent app startup.
-    }
-    let started = false
-    const readyAt = Date.now() + 45_000
-    const startSync = () => {
-      if (started || Date.now() < readyAt || document.visibilityState === 'hidden') return
-      started = true
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', startSync)
-      try { localStorage.setItem(key, String(Date.now() + 6 * 60 * 60 * 1000)) } catch { /* ignore cache errors */ }
-      void syncDistributionAnnouncements().then(() => {
-        try { localStorage.setItem(key, String(Date.now() + 24 * 60 * 60 * 1000)) } catch { /* ignore cache errors */ }
-      }).catch(() => undefined)
-    }
-    const timer = window.setTimeout(startSync, 45_000)
-    document.addEventListener('visibilitychange', startSync)
-    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', startSync) }
   }, [])
   return (
     <BrowserRouter>
