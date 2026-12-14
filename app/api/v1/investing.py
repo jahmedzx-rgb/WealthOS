@@ -41,6 +41,7 @@ from app.investing.services.market_price_provider import (
 from app.investing.services.market_price_updater import (
     MarketPriceUpdater,
 )
+from app.investing.services.hosted_market_refresh_service import HostedMarketRefreshService
 from app.investing.services.security_service import (
     SecurityService,
 )
@@ -580,7 +581,29 @@ def update_market_prices(
     security_id: int | None = None,
     security_ids: list[int] | None = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
+    hosted_refresh = HostedMarketRefreshService(db, user.id)
+    held_security_ids = set(hosted_refresh.held_security_ids())
+
+    # The dashboard's general refresh must tolerate a stale or temporarily
+    # unavailable quote. Refresh every held security independently and return
+    # partial success instead of rolling back the whole portfolio.
+    if security_id is None and security_ids is None:
+        return hosted_refresh.sync()
+
+    requested_security_ids = (
+        set(security_ids or [])
+        if security_id is None
+        else {security_id}
+    )
+    unavailable_ids = requested_security_ids - held_security_ids
+    if unavailable_ids:
+        raise HTTPException(
+            status_code=404,
+            detail="One or more securities are not held by the current user.",
+        )
+
     try:
         provider = create_market_price_provider(
             provider_name=settings.MARKET_PRICE_PROVIDER,
@@ -615,15 +638,9 @@ def update_market_prices(
     updater = MarketPriceUpdater(db, provider)
 
     try:
-        failed_security_ids: list[int] = []
-        if security_ids is not None:
-            market_prices, failed_security_ids = updater.update_securities(security_ids)
-        elif security_id is None:
-            market_prices = updater.update_all()
-        else:
-            market_prices = [
-                updater.update_security(security_id)
-            ]
+        market_prices, failed_security_ids = updater.update_securities(
+            sorted(requested_security_ids)
+        )
     except MarketPriceProviderError as error:
         raise HTTPException(
             status_code=502,

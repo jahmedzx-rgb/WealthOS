@@ -8,7 +8,7 @@ from app.investing.services.market_price_updater import MarketPriceUpdater
 def test_hosted_market_refresh_updates_every_held_security(monkeypatch):
     db = Mock()
     service = HostedMarketRefreshService(db, user_id=7)
-    monkeypatch.setattr(service, "_held_security_ids", lambda: [11, 12])
+    monkeypatch.setattr(service, "held_security_ids", lambda: [11, 12])
     monkeypatch.setattr(service, "_provider", lambda: Mock())
 
     updater = Mock()
@@ -40,7 +40,7 @@ def test_hosted_market_refresh_updates_every_held_security(monkeypatch):
 
 def test_hosted_market_refresh_skips_provider_when_there_are_no_positions(monkeypatch):
     service = HostedMarketRefreshService(Mock(), user_id=7)
-    monkeypatch.setattr(service, "_held_security_ids", lambda: [])
+    monkeypatch.setattr(service, "held_security_ids", lambda: [])
     provider = Mock()
     monkeypatch.setattr(service, "_provider", provider)
 

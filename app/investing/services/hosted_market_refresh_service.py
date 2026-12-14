@@ -47,7 +47,7 @@ class HostedMarketRefreshService:
             )
         return provider
 
-    def _held_security_ids(self) -> list[int]:
+    def held_security_ids(self) -> list[int]:
         return [
             security_id
             for (security_id,) in (
@@ -68,7 +68,7 @@ class HostedMarketRefreshService:
         ]
 
     def sync(self) -> dict:
-        security_ids = self._held_security_ids()
+        security_ids = self.held_security_ids()
         if not security_ids:
             return {
                 "positions_checked": 0,
