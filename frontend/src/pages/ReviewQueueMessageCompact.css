@@ -17,16 +17,16 @@
 .review-delete-modal footer button { font-size: .7rem; }
 
 .review-queue__table-wrap { width: 100%; overflow-x: auto; }
-.review-queue__table { width: 100%; min-width: 1040px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
-.review-queue__table th { padding: .62rem .55rem; border-bottom: 1px solid #cbd7e6; background: var(--surface-secondary); color: var(--text-secondary); font-size: .67rem; font-weight: 800; text-align: start; white-space: nowrap; }
-.review-queue__table th:nth-child(1) { width: 105px; }
-.review-queue__table th:nth-child(2) { width: 82px; }
+.review-queue__table { width: 100%; min-width: 1060px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.review-queue__table th { padding: .62rem .65rem; border-bottom: 1px solid #cbd7e6; background: var(--surface-secondary); color: var(--text-secondary); font-size: .67rem; font-weight: 800; text-align: start; white-space: nowrap; }
+.review-queue__table th:nth-child(1) { width: 100px; }
+.review-queue__table th:nth-child(2) { width: 78px; }
 .review-queue__table th:nth-child(3) { width: auto; }
-.review-queue__table th:nth-child(4) { width: 135px; }
-.review-queue__table th:nth-child(5) { width: 100px; }
-.review-queue__table th:nth-child(6) { width: 135px; }
-.review-queue__table th:nth-child(7) { width: 120px; }
-.review-queue__table td { padding: .62rem .55rem; border-bottom: 1px solid var(--border-primary); vertical-align: middle; }
+.review-queue__table th:nth-child(4) { width: 128px; }
+.review-queue__table th:nth-child(5) { width: 96px; }
+.review-queue__table th:nth-child(6) { width: 155px; }
+.review-queue__table th:nth-child(7) { width: 125px; }
+.review-queue__table td { padding: .62rem .65rem; border-bottom: 1px solid var(--border-primary); vertical-align: middle; }
 .review-queue__table tbody tr:last-child td { border-bottom: 0; }
 .review-queue__table tbody tr:hover td { background: color-mix(in srgb, var(--surface-secondary) 72%, transparent); }
 .review-queue__table .review-queue__reference { margin: 0; padding: .17rem .42rem; font-size: .61rem; letter-spacing: .035em; }
