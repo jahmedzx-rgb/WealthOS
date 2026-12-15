@@ -10,7 +10,7 @@ const API_BASE_URL = isHostedRenderApp
 
 const getCache = new Map<string, { value: unknown; expiresAt: number }>()
 const pendingGets = new Map<string, Promise<unknown>>()
-const GET_CACHE_DURATION = 20_000
+const GET_CACHE_DURATION = 60_000
 const TRANSIENT_RETRY_DELAYS = [450, 1_200]
 let cacheGeneration = 0
 

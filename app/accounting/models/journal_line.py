@@ -20,11 +20,13 @@ class JournalLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
 
     journal_entry_id: Mapped[int] = mapped_column(
-        ForeignKey("journal_entries.id")
+        ForeignKey("journal_entries.id"),
+        index=True,
     )
 
     account_id: Mapped[int] = mapped_column(
-        ForeignKey("accounts.id")
+        ForeignKey("accounts.id"),
+        index=True,
     )
 
     debit: Mapped[Decimal] = mapped_column(

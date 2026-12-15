@@ -14,8 +14,8 @@ function loadSummary(force=false){
 }
 
 export function useFinancialSummary(refreshOnFocus=false) {
-  const [data, setData] = useState<FinancialSummary | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [data, setData] = useState<FinancialSummary | null>(cachedSummary)
+  const [loading, setLoading] = useState(!cachedSummary)
   const [error, setError] = useState<string | null>(null)
   const refresh = useCallback(() => loadSummary(true).then(setData).catch((reason: unknown)=>setError(reason instanceof Error ? reason.message : 'Unable to load financial summary.')).finally(()=>setLoading(false)),[])
   useEffect(() => {

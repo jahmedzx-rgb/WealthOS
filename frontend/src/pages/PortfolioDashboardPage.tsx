@@ -85,7 +85,7 @@ export default function PortfolioDashboardPage() {
     queueMicrotask(() => setLastUpdatedAt(changedAt))
   }, [data, financial.data])
 
-  if (loading || financial.loading) {
+  if ((loading && !data) || (financial.loading && !financial.data)) {
     return <main>{t('Loading WealthOS...')}</main>
   }
 

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 import re
 
-from sqlalchemy import func, inspect
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from app.accounting.models.account import Account
@@ -15,7 +15,7 @@ from app.accounting.bank_identifiers import mask_bank_account_identifier
 from app.accounting.models.deposit import Deposit
 from app.accounting.models.property_asset import PropertyAsset
 from app.accounting.models.month_close import MonthClose
-from app.accounting.services.card_statement_service import statement_view
+from app.accounting.services.card_statement_service import statement_view_from_rows
 from app.core.balance_policy import historical_replay_allows_negative_balances
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.distribution_announcement import DistributionAnnouncement
@@ -439,6 +439,26 @@ class FinancialSummaryService:
         recent_activity.extend(self._setup_activities())
         recent_activity = sorted(recent_activity, key=lambda item: (item["transaction_date"].replace(tzinfo=None), item["id"]), reverse=True)[:8]
 
+        card_statement_rows = [(entry, line) for line, account, entry in rows if account.code == 2110]
+        deposit_actual_returns: dict[int, Decimal] = {}
+        deposit_latest_activity: dict[int, datetime] = {}
+        for line, account, entry in rows:
+            reference = entry.related_reference or ""
+            if reference.startswith(("deposit-return:", "deposit-withdrawal:")):
+                try:
+                    deposit_id = int(reference.split(":", 1)[1])
+                except ValueError:
+                    continue
+                previous = deposit_latest_activity.get(deposit_id)
+                if previous is None or entry.transaction_date > previous:
+                    deposit_latest_activity[deposit_id] = entry.transaction_date
+                if account.code == 4400 and reference.startswith("deposit-return:"):
+                    deposit_actual_returns[deposit_id] = deposit_actual_returns.get(deposit_id, Decimal("0.00")) + (line.credit - line.debit)
+        property_purchase_dates = {
+            item.acquisition_journal_entry_id: entries_by_id[item.acquisition_journal_entry_id].transaction_date.date()
+            for item in property_assets if item.acquisition_journal_entry_id in entries_by_id
+        }
+
         return {
             "allow_negative_balances_for_history_import": historical_replay_allows_negative_balances(),
             "total_assets": assets,
@@ -472,7 +492,7 @@ class FinancialSummaryService:
                               "statement_cutoff_date": card.statement_cutoff_date,
                               "is_fee_free": card.is_fee_free, "annual_fee": card.annual_fee,
                               "fee_renewal_day": card.fee_renewal_day, "fee_renewal_month": card.fee_renewal_month,
-                              "currency_code": card.currency_code, **statement_view(self.db, card)} for card in cards],
+                              "currency_code": card.currency_code, **statement_view_from_rows(card, card_statement_rows, now)} for card in cards],
             "credit_card_summary": {"cards_count": len(cards), "total_limit": total_credit_limit, "used": credit_used,
                                     "available": available_credit, "utilization": credit_utilization.quantize(Decimal("0.1")),
                                     "monthly_obligation": card_minimum_payments},
@@ -482,8 +502,8 @@ class FinancialSummaryService:
                                "current_balance": account.current_balance, "currency_code": account.currency_code, "is_primary": account.is_primary} for account in bank_accounts],
             "bank_account_summary": {"accounts_count": len(bank_accounts), "total_balance": bank_balance,
                                      "monthly_inflow": bank_inflow, "monthly_outflow": bank_outflow},
-            "deposits": [{**{column.name: getattr(deposit, column.name) for column in deposit.__table__.columns}, "actual_return": (self.db.query(func.coalesce(func.sum(JournalLine.credit - JournalLine.debit), 0)).join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id).join(Account, JournalLine.account_id == Account.id).filter(JournalEntry.user_id == self.user_id, JournalEntry.related_reference == f"deposit-return:{deposit.id}", Account.code == 4400).scalar() if deposit.product_type == "INCOME_SAVINGS" else deposit.actual_return), "standard_annual_return_rate": deposit.annual_return_rate, "annual_return_rate": deposit.effective_annual_return_rate, "accrual_start_date": ((self.db.query(JournalEntry).filter(JournalEntry.user_id == self.user_id, JournalEntry.related_reference.in_([f"deposit-return:{deposit.id}", f"deposit-withdrawal:{deposit.id}"])).order_by(JournalEntry.transaction_date.desc()).first().transaction_date.date()) if self.db.query(JournalEntry).filter(JournalEntry.user_id == self.user_id, JournalEntry.related_reference.in_([f"deposit-return:{deposit.id}", f"deposit-withdrawal:{deposit.id}"])).order_by(JournalEntry.transaction_date.desc()).first() else deposit.start_date)} for deposit in deposits],
-            "properties": [{"id": item.acquisition_journal_entry_id, "reference": f"property:{item.acquisition_journal_entry_id}", "name": item.name, "usage": item.usage, "income_type": item.income_type, "acquisition_cost": item.current_value, "current_value": item.current_value, "purchase_date": self.db.query(JournalEntry).filter(JournalEntry.id == item.acquisition_journal_entry_id).one().transaction_date.date()} for item in property_assets],
+            "deposits": [{**{column.name: getattr(deposit, column.name) for column in deposit.__table__.columns}, "actual_return": (deposit_actual_returns.get(deposit.id, Decimal("0.00")) if deposit.product_type == "INCOME_SAVINGS" else deposit.actual_return), "standard_annual_return_rate": deposit.annual_return_rate, "annual_return_rate": deposit.effective_annual_return_rate, "accrual_start_date": deposit_latest_activity.get(deposit.id, datetime.combine(deposit.start_date, datetime.min.time(), tzinfo=UTC)).date()} for deposit in deposits],
+            "properties": [{"id": item.acquisition_journal_entry_id, "reference": f"property:{item.acquisition_journal_entry_id}", "name": item.name, "usage": item.usage, "income_type": item.income_type, "acquisition_cost": item.current_value, "current_value": item.current_value, "purchase_date": property_purchase_dates[item.acquisition_journal_entry_id]} for item in property_assets if item.acquisition_journal_entry_id in property_purchase_dates],
             "dbr": dbr.quantize(Decimal("0.1")),
             "health_score": int(score),
             "risk_level": risk_level,

@@ -9,7 +9,6 @@ from app.investing.application.portfolio_engine import PortfolioEngine
 from app.investing.services.portfolio_service import (
     PortfolioService,
 )
-from app.investing.services.exchange_rate_service import ExchangeRateService
 from app.investing.services.portfolio_history_service import PortfolioHistoryService
 from app.api.v1.account import current_user
 from app.core.models.user import User
@@ -73,29 +72,26 @@ class ReinvestedDistributionRequest(BaseModel):
 
 def _consolidated_summary(db: Session, user_id: int):
     portfolios = PortfolioService(db).list(user_id)
-    summaries = [(portfolio, PortfolioEngine(db).get_summary(portfolio.id)) for portfolio in portfolios]
-    positions = [{**position, "portfolio_id": portfolio.id} for portfolio, item in summaries for position in item["positions"]]
-    exchange_rates = ExchangeRateService()
-    for position in positions:
-        source_currency = position["currency_code"]
-        position["total_cost_base"] = exchange_rates.convert(Decimal(str(position["total_cost"])), source_currency, "SAR")
-        position["market_value_base"] = exchange_rates.convert(Decimal(str(position["market_value"])), source_currency, "SAR")
-        position["unrealized_pl_base"] = position["market_value_base"] - position["total_cost_base"]
-    total_cost = sum((Decimal(str(position["total_cost_base"])) for position in positions), Decimal("0"))
-    market_value = sum((Decimal(str(position["market_value_base"])) for position in positions), Decimal("0"))
-    unrealized_pl = market_value - total_cost
-    percentage = (unrealized_pl / total_cost * 100) if total_cost else Decimal("0")
-    allocation_summary: dict[str, Decimal] = {}
-    for position in positions:
-        value = Decimal(str(position.get("market_value_base", position["market_value"])))
-        position["weight"] = (value / market_value) if market_value else Decimal("0")
-        kind = position.get("allocation_type", position["security_type"])
-        allocation_summary[kind] = allocation_summary.get(kind, Decimal("0")) + position["weight"]
+    portfolio_ids = [portfolio.id for portfolio in portfolios]
+    position_models = (
+        db.query(Position)
+        .filter(Position.portfolio_id.in_(portfolio_ids), Position.quantity != 0)
+        .order_by(Position.portfolio_id, Position.security_id)
+        .all()
+        if portfolio_ids else []
+    )
+    engine = PortfolioEngine(db)
+    positions = engine._build_positions(position_models, "SAR")
+    for model, position in zip(position_models, positions, strict=True):
+        position["portfolio_id"] = model.portfolio_id
+    positions = engine.portfolio_allocation_service.calculate(positions)
+    totals = engine._calculate_totals(positions)
+    allocation_summary = engine._build_allocation_summary(positions)
+    percentage = totals["total_return_percentage"] * Decimal("100")
     return {
         "portfolio": {"id": 0, "code": "CONSOLIDATED", "name": "All Investments", "base_currency_id": None, "base_currency_code": "SAR", "cash_balance": sum((portfolio.cash_balance for portfolio in portfolios), Decimal("0"))},
-        "summary": {"positions_count": len(positions), "total_cost": total_cost, "market_value": market_value,
-                    "unrealized_pl": unrealized_pl, "unrealized_pl_percentage": percentage,
-                    "total_return": unrealized_pl, "total_return_percentage": percentage},
+        "summary": {"positions_count": len(positions), **totals,
+                    "unrealized_pl_percentage": percentage, "total_return_percentage": percentage},
         "allocation_summary": allocation_summary,
         "positions": positions,
     }

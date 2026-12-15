@@ -28,7 +28,7 @@ def month_day(year, month, day):
 def next_month(value, day):
     return month_day(value.year + (value.month == 12), value.month % 12 + 1, day)
 
-def statement_view(db, card, now=None):
+def statement_view_from_rows(card, rows, now=None):
     now = aware(now or datetime.now(UTC))
     start = card.auto_statement_started_at
     if start is None or not card.statement_cutoff_day or not card.payment_due_day:
@@ -44,15 +44,21 @@ def statement_view(db, card, now=None):
         cutoff = month_day(previous.year, previous.month, card.statement_cutoff_day)
     end = datetime.combine(cutoff + timedelta(days=1), time.min, SAUDI)
     closed = end > start
-    rows = db.query(JournalEntry, JournalLine).join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id).join(Account, Account.id == JournalLine.account_id).filter(
-        JournalEntry.user_id == card.user_id, Account.code == 2110,
-        or_(
-            JournalEntry.related_reference.in_([f'credit-card-expense:{card.id}', f'credit-card-payment:{card.id}', f'credit-card-adjustment:{card.id}', f'credit-card-cashback:{card.id}']),
-            JournalEntry.related_reference.like(f'credit-card-sadad:%:{card.id}'),
-            JournalEntry.related_reference.like(f'credit-card-sadad:{card.id}:%'),
-        ),
-        JournalEntry.created_at >= start, JournalEntry.transaction_date <= now,
-    ).all()
+    direct_references = {f'credit-card-expense:{card.id}', f'credit-card-payment:{card.id}', f'credit-card-adjustment:{card.id}', f'credit-card-cashback:{card.id}'}
+    def belongs_to_card(entry):
+        reference = entry.related_reference or ''
+        if reference in direct_references:
+            return True
+        if not reference.startswith('credit-card-sadad:'):
+            return False
+        try:
+            _, source_id, target_id = reference.split(':')
+            return card.id in {int(source_id), int(target_id)}
+        except (TypeError, ValueError):
+            return False
+    rows = [(entry, line) for entry, line in rows
+            if entry.user_id == card.user_id and aware(entry.created_at) >= start
+            and aware(entry.transaction_date) <= now and belongs_to_card(entry)]
     grouped = {}
     for entry, line in rows:
         grouped.setdefault(entry.id, [entry, []])[1].append(line)
@@ -86,6 +92,22 @@ def statement_view(db, card, now=None):
             'statement_paid': bool(closed and issued_balance > 0 and remaining == 0),
             'payment_due_date': due, 'statement_cutoff_date': cutoff if closed else card.statement_cutoff_date,
             'statement_is_estimated': closed}
+
+def statement_view(db, card, now=None):
+    now = aware(now or datetime.now(UTC))
+    start = card.auto_statement_started_at
+    if start is None or not card.statement_cutoff_day or not card.payment_due_day:
+        return statement_view_from_rows(card, [], now)
+    rows = db.query(JournalEntry, JournalLine).join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id).join(Account, Account.id == JournalLine.account_id).filter(
+        JournalEntry.user_id == card.user_id, Account.code == 2110,
+        or_(
+            JournalEntry.related_reference.in_([f'credit-card-expense:{card.id}', f'credit-card-payment:{card.id}', f'credit-card-adjustment:{card.id}', f'credit-card-cashback:{card.id}']),
+            JournalEntry.related_reference.like(f'credit-card-sadad:%:{card.id}'),
+            JournalEntry.related_reference.like(f'credit-card-sadad:{card.id}:%'),
+        ),
+        JournalEntry.created_at >= start, JournalEntry.transaction_date <= now,
+    ).all()
+    return statement_view_from_rows(card, rows, now)
 
 def reset_baseline(card, statement_balance, now=None):
     # A partial payment confirms new balances but must not restart the billing
