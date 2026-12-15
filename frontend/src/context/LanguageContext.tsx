@@ -159,6 +159,8 @@ const arabic: Record<string, string> = {
   'Due Date':'تاريخ الاستحقاق',
   'Previous':'السابق',
   'Next':'القادم',
+  'First':'الأولى',
+  'Last':'الأخيرة',
   'operations per page':'عملية في الصفحة',
   'Opening loan balance recorded successfully.':'تم تسجيل الرصيد الافتتاحي للقرض بنجاح.',
   'The current liability is recorded without changing today’s bank balance.':'يُسجل الالتزام الحالي دون تغيير رصيد البنك اليوم.',
