@@ -20,6 +20,17 @@ async function refreshForToday() {
   }
 }
 
+const dailyRefreshKey = 'wealthos-daily-refresh-date'
+
+function refreshInBackground() {
+  const today = new Date().toLocaleDateString('en-CA')
+  if (window.localStorage.getItem(dailyRefreshKey) === today) return
+  void refreshForToday().then(() => {
+    window.localStorage.setItem(dailyRefreshKey, today)
+    window.dispatchEvent(new CustomEvent('wealthos-data-refreshed'))
+  }).catch(() => undefined)
+}
+
 export default function BootstrapGate({ children }: { children: ReactNode }) {
   const { direction } = useLanguage()
   const [mode, setMode] = useState<'loading' | 'local' | 'auth' | 'ready' | 'error'>('loading')
@@ -39,8 +50,8 @@ export default function BootstrapGate({ children }: { children: ReactNode }) {
     const timeout = window.setTimeout(() => controller.abort(), 12000)
     return fetch(`${API}/account/me`, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal }).then(async response => {
       if (response.ok) {
-        await refreshForToday().catch(() => undefined)
         setMode('ready')
+        refreshInBackground()
       }
       else if (response.status === 401) setMode('auth')
       else if (response.status === 423) setMode('local')

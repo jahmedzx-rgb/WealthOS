@@ -31,6 +31,10 @@ function clearGetCache() {
   pendingGets.clear()
 }
 
+export function invalidateApiCache() {
+  clearGetCache()
+}
+
 export function getApiCacheGeneration() {
   return cacheGeneration
 }

@@ -69,3 +69,4 @@
   .activity-page__toolbar>div{overflow-x:auto}
 }
 @media(max-width:760px){.activity-page__list-head{grid-template-columns:38px 1fr auto}.activity-page__list-head strong:last-child{display:none}}
+.activity-page__empty button,.activity-page__more button{border:1px solid #c79a31;border-radius:8px;background:#fffaf0;color:#6f4c00;font-weight:750;cursor:pointer}.activity-page__empty button{margin-top:.35rem;padding:.5rem .8rem}.activity-page__more{display:grid;place-items:center;padding:.8rem;border-top:1px solid var(--border-primary)}.activity-page__more button{padding:.55rem 1rem}

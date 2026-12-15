@@ -135,10 +135,23 @@ export default function Sidebar({
     return () => { window.clearInterval(timer); window.removeEventListener('wealthos-profile-updated', updateProfile); window.removeEventListener('storage', updateProfile) }
   }, [])
   useEffect(() => {
-    getPendingReviewSummary()
-      .then((summary) => setPendingReviewCount(summary.total))
-      .catch(() => setPendingReviewCount(0))
-  }, [location.pathname])
+    let live = true
+    const refreshPendingCount = () => {
+      getPendingReviewSummary()
+        .then((summary) => { if (live) setPendingReviewCount(summary.total) })
+        .catch(() => { if (live) setPendingReviewCount(0) })
+    }
+    refreshPendingCount()
+    const timer = window.setInterval(refreshPendingCount, 60_000)
+    window.addEventListener('wealthos-data-refreshed', refreshPendingCount)
+    window.addEventListener('wealthos-review-queue-updated', refreshPendingCount)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      window.removeEventListener('wealthos-data-refreshed', refreshPendingCount)
+      window.removeEventListener('wealthos-review-queue-updated', refreshPendingCount)
+    }
+  }, [])
   const currentHour = currentTime.getHours()
   const isDaytime = currentHour >= 5 && currentHour < 18
   const greeting = t(currentHour < 12 && currentHour >= 5 ? 'Good Morning' : currentHour < 17 && currentHour >= 12 ? 'Good Afternoon' : 'Good Evening')

@@ -50,6 +50,27 @@ const DigitalWalletsPage=lazy(()=>import('./pages/DigitalWalletsPage'))
 const CreditCardPaymentHistoryPage=lazy(()=>import('./pages/CreditCardPaymentHistoryPage'))
 const AnalyticsPage=lazy(()=>import('./pages/AnalyticsPage'))
 
+const routePrefetchers: Array<[RegExp, () => Promise<unknown>]> = [
+  [/^\/$/, () => import('./pages/PortfolioDashboardPage')],
+  [/^\/analytics/, () => import('./pages/AnalyticsPage')],
+  [/^\/operations\/?$/, () => import('./pages/OperationsCatalogPage')],
+  [/^\/operations/, () => import('./pages/OperationWorkspacePage')],
+  [/^\/investing\/positions/, () => import('./pages/PositionsPage')],
+  [/^\/investing\/cash-flows/, () => import('./pages/InvestmentCashFlowsPage')],
+  [/^\/investing\/alternative-investments/, () => import('./pages/AlternativeInvestmentsPage')],
+  [/^\/investing\/cash/, () => import('./pages/CashPage')],
+  [/^\/investing/, () => import('./pages/ModulePage')],
+  [/^\/accounting\/review-queue/, () => import('./pages/ReviewQueuePage')],
+  [/^\/accounting\/loans/, () => import('./pages/LoansAccountingPage')],
+  [/^\/accounting/, () => import('./pages/AccountingRoutePage')],
+  [/^\/activity\/[^/]+/, () => import('./pages/JournalEntryDetailsPage')],
+  [/^\/activity/, () => import('./pages/RecentActivityPage')],
+  [/^\/properties/, () => import('./pages/PropertyPages')],
+  [/^\/bank-accounts|^\/credit-cards/, () => import('./pages/ModulePage')],
+  [/^\/reporting/, () => import('./pages/ReportingPage')],
+  [/^\/settings/, () => import('./pages/SettingsPage')],
+]
+
 function ScrollToTop() {
   const { pathname } = useLocation()
 
@@ -131,26 +152,23 @@ function RouteLoading() {
 
 export default function AppRouter() {
   useEffect(() => {
-    const warmCommonPages = () => {
-      void Promise.allSettled([
-        import('./pages/PortfolioDashboardPage'),
-        import('./pages/ModulePage'),
-        import('./pages/PositionsPage'),
-        import('./pages/AccountingRoutePage'),
-        import('./pages/LoansAccountingPage'),
-        import('./pages/PropertyPages'),
-        import('./pages/CashPage'),
-        import('./pages/AlternativeInvestmentsPage'),
-      ])
+    const prefetched = new Set<string>()
+    const prefetchLinkedPage = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const link = target.closest('a[href]')
+      if (!(link instanceof HTMLAnchorElement) || link.origin !== window.location.origin) return
+      const match = routePrefetchers.find(([pattern]) => pattern.test(link.pathname))
+      if (!match || prefetched.has(link.pathname)) return
+      prefetched.add(link.pathname)
+      void match[1]().catch(() => prefetched.delete(link.pathname))
     }
-    const timer = window.setTimeout(warmCommonPages, 2_500)
-    return () => window.clearTimeout(timer)
-  }, [])
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      ;['alinma-capital','alkhabeer-capital','alkhabeer-global','rajhi-capital','snb-capital'].forEach(name=>{const image=new Image();image.src=`/brokers/${name}.png?v=local-20260924`})
-    }, 1_500)
-    return () => window.clearTimeout(timer)
+    document.addEventListener('pointerover', prefetchLinkedPage, { passive: true })
+    document.addEventListener('focusin', prefetchLinkedPage)
+    return () => {
+      document.removeEventListener('pointerover', prefetchLinkedPage)
+      document.removeEventListener('focusin', prefetchLinkedPage)
+    }
   }, [])
   return (
     <BrowserRouter>
@@ -220,6 +238,7 @@ export default function AppRouter() {
           <Route path="/settings/currencies" element={<CurrencySettingsPage />} />
           <Route path="/settings/data-account" element={<DataAccountSettingsPage />} />
           <Route path="/settings/mobile-connections" element={<MobileConnectionsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
       </Suspense>
