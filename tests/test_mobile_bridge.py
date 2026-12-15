@@ -19,7 +19,7 @@ from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.models import MobileDevice, MobileMessage
-from app.mobile_bridge.parser import parse_financial_message
+from app.mobile_bridge.parser import amount_from_evidence, parse_financial_message
 from app.mobile_bridge.schemas import MobileMessageBatch, MobileMessageInput, PairingClaim, PairingCreate
 from app.mobile_bridge.senders import canonical_sender, sender_category, sender_is_allowed
 
@@ -109,6 +109,15 @@ def test_snb_pos_purchase_accepts_amount_before_currency_and_ignores_remaining_b
     assert parsed.operation_type == "Expense"
     assert parsed.amount == Decimal("21.00")
     assert parsed.currency == "SAR"
+
+
+def test_amount_repair_falls_back_to_visible_sms_description():
+    description = (
+        "SNB-AlAhli · شراء-POS بـ21.00 SAR من AWOAD ALH إئتمانية **1170 "
+        "(Mada Pay) في 15/12/26 14:35 الصرف المتبقي 840.32 SAR"
+    )
+
+    assert amount_from_evidence("legacy malformed evidence", description) == Decimal("21.00")
 
 
 def test_incomplete_import_is_repaired_without_mobile_message_link():

@@ -28,7 +28,7 @@ from app.investing.models.position import Position
 from app.investing.models.security import Security
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
-from app.mobile_bridge.parser import amount_from, currency_from, normalize, parse_financial_message
+from app.mobile_bridge.parser import amount_from_evidence, currency_from, normalize, parse_financial_message
 from app.mobile_bridge.schemas import DeviceSenderUpdate, MobileMessageBatch, PairingClaim, PairingCreate
 from app.mobile_bridge.senders import aliases_for, sender_is_allowed
 from app.security.web_auth import check_rate_limit, client_key, token_digest
@@ -359,7 +359,9 @@ def refresh_incomplete_mobile_operations(
             body = description[1] if len(description) == 2 else operation.source_text
         normalized_body = normalize(body or operation.description or operation.source_text)
         parsed = parse_financial_message(sender, normalized_body, received_at)
-        detected_amount = parsed.amount if parsed is not None else amount_from(normalized_body)
+        detected_amount = parsed.amount if parsed is not None else amount_from_evidence(
+            operation.source_text, operation.description,
+        )
         if detected_amount is None:
             unresolved_ids.append(operation.id)
             continue
@@ -440,7 +442,7 @@ def repair_specific_mobile_operations(
         evidence = (operation.source_text or "").split(" | ", 3)
         body = evidence[3] if len(evidence) == 4 else operation.description or operation.source_text
         normalized_body = normalize(body)
-        detected_amount = amount_from(normalized_body)
+        detected_amount = amount_from_evidence(operation.source_text, operation.description)
         if detected_amount is None:
             unresolved_ids.append(operation.id)
             continue

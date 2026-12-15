@@ -116,6 +116,32 @@ def amount_from(value: str) -> Decimal | None:
     return cleaned[0] if len(cleaned) == 1 else None
 
 
+def amount_from_evidence(source_text: str | None, description: str | None) -> Decimal | None:
+    """Read an amount from every durable representation of an imported SMS.
+
+    Older review rows can contain a nested or partially rebuilt ``source_text``
+    while their visible description still preserves the exact phone message.
+    Trying both prevents a parser improvement from working only for newly
+    received messages.
+    """
+    candidates: list[str] = []
+    evidence = (source_text or "").split(" | ", 3)
+    if len(evidence) == 4:
+        candidates.append(evidence[3])
+    elif source_text:
+        candidates.append(source_text)
+    description_parts = (description or "").split(" · ", 1)
+    if len(description_parts) == 2:
+        candidates.append(description_parts[1])
+    elif description:
+        candidates.append(description)
+    for candidate in candidates:
+        detected = amount_from(normalize(candidate))
+        if detected is not None:
+            return detected
+    return None
+
+
 def trade_metadata(value: str) -> str | None:
     side_match = re.search(r"\b(buy|sell)\b|(?:شراء|اشتراء)|(?:بيع)", value, re.I)
     if side_match is None:

@@ -11,7 +11,7 @@ from app.document_imports.models import ImportBatch, ImportedOperation
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation
 from app.api.v1.account import current_user
 from app.core.models.user import User
-from app.mobile_bridge.parser import amount_from, currency_from, normalize
+from app.mobile_bridge.parser import amount_from_evidence, currency_from, normalize
 from app.mobile_bridge.models import MobileMessage
 
 router = APIRouter(prefix="/imports", tags=["Document imports"])
@@ -71,7 +71,7 @@ def repair_missing_batch_amounts(batches: list[ImportBatch]) -> int:
             evidence = (item.source_text or "").split(" | ", 3)
             body = evidence[3] if len(evidence) == 4 else item.description or item.source_text
             normalized_body = normalize(body)
-            detected = amount_from(normalized_body)
+            detected = amount_from_evidence(item.source_text, item.description)
             if detected is None:
                 continue
             item.amount = detected
@@ -104,9 +104,7 @@ def repair_known_message_evidence(batches: list[ImportBatch], db: Session) -> in
 
 def serialized_amount(item: ImportedOperation) -> float | None:
     if amount_is_missing(item.amount):
-        evidence = (item.source_text or "").split(" | ", 3)
-        body = evidence[3] if len(evidence) == 4 else item.description or item.source_text
-        detected = amount_from(normalize(body))
+        detected = amount_from_evidence(item.source_text, item.description)
         return float(detected) if detected is not None else None
     return float(item.amount)
 
