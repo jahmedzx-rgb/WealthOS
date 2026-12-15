@@ -99,6 +99,18 @@ def test_bsf_purchase_with_channel_phrase_uses_first_transaction_currency_amount
     assert point_of_sale is not None and point_of_sale.amount == Decimal("65.00")
 
 
+def test_snb_pos_purchase_accepts_amount_before_currency_and_ignores_remaining_balance():
+    parsed = parse_financial_message(
+        "SNB-AlAhli",
+        "شراء-POS بـ21.00 SAR من AWOAD ALH إئتمانية **1170 (Mada Pay) في 15/12/26 14:35 الصرف المتبقي 840.32 SAR",
+        datetime(2026, 12, 15, 14, 35, tzinfo=UTC),
+    )
+    assert parsed is not None
+    assert parsed.operation_type == "Expense"
+    assert parsed.amount == Decimal("21.00")
+    assert parsed.currency == "SAR"
+
+
 def test_incomplete_import_is_repaired_without_mobile_message_link():
     db = make_db()
     user = User(email="repair@example.com", full_name="Repair Test", is_active=True)

@@ -19,6 +19,13 @@ TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
     re.I,
 )
+TRANSACTION_AMOUNT_CURRENCY_PATTERN = re.compile(
+    r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
+    r"[^\d\n]{0,60}?"
+    r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*"
+    r"(?:SAR|ر\.?س|USD|\$|⃁)",
+    re.I,
+)
 TRANSACTION_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     r"\s*(?:ب(?:مبلغ|قيمة)\s*)?"
@@ -87,7 +94,11 @@ def amount_from(value: str) -> Decimal | None:
     # verb and its currency (for example ``شراء إنترنت بـ SAR 208.50``).
     # Prefer that first transaction-attached currency amount before looking at
     # fees, statement totals, or available balances later in the SMS.
-    primary = TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value) or TRANSACTION_AMOUNT_PATTERN.search(value)
+    primary = (
+        TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value)
+        or TRANSACTION_AMOUNT_CURRENCY_PATTERN.search(value)
+        or TRANSACTION_AMOUNT_PATTERN.search(value)
+    )
     if primary is not None:
         try:
             return Decimal(primary.group(1).replace(" ", "").replace(",", ""))
