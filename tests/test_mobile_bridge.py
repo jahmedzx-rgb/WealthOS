@@ -213,6 +213,31 @@ def test_private_investment_senders_are_kept_for_existing_device_allowlist():
     assert {"SNB-Capital", "alinmaCPTL", "ALRajhiCPTL"} <= senders
 
 
+def test_afaq_cash_distribution_is_imported_but_marketing_is_not():
+    received_at = datetime(2026, 11, 30, 12, 5, tzinfo=UTC)
+    distribution = parse_financial_message(
+        "AfaqCapital",
+        (
+            "النوع: توزيعات نقدية من: صندوق مدفوع للتمويل الغير مباشر "
+            "الى: 965799870988820 المبلغ: 44.95 ر.س في: 2026-11-30 15:00:12"
+        ),
+        received_at,
+    )
+
+    assert distribution is not None
+    assert distribution.operation_type == "Income"
+    assert distribution.amount == Decimal("44.95")
+    assert distribution.currency == "SAR"
+    assert distribution.description.startswith("AfaqCapital · النوع: توزيعات نقدية")
+
+    marketing = parse_financial_message(
+        "AfaqCapital",
+        "صندوق آفاق للتوزيعات متاح للاشتراك. اطّلع على التفاصيل عبر التطبيق.",
+        received_at,
+    )
+    assert marketing is None
+
+
 def test_list_devices_serializes_mobile_connection_without_ingestion_state():
     db = make_db()
     user = User(email="devices@example.com", full_name="Devices Test", is_active=True)

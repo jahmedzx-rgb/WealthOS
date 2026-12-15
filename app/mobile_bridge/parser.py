@@ -174,12 +174,19 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     clean_sender, clean_body = normalize(raw_sender), normalize(raw_body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
+    # Alternative-investment providers such as Afaq also send marketing
+    # messages that mention distributions or investments.  Keep only messages
+    # carrying an actual monetary amount so advertisements never become review
+    # operations, while real distribution notices remain importable.
+    detected_amount = amount_from(clean_body)
+    if sender_category(sender) == "ALTERNATIVE_INVESTMENT" and detected_amount is None:
+        return None
     # The final Filled notification contains the executed quantity. Importing
     # an earlier partial notification as well would double-count the order.
     if re.search(r"\bPartially Filled\b", clean_body, re.I):
         return None
     operation_type = classify(clean_body)
-    amount = amount_from(clean_body)
+    amount = detected_amount
     if operation_type == "Trade":
         quantity_match = re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
         price_match = re.search(r"(?:price(?:\s+of)?|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
