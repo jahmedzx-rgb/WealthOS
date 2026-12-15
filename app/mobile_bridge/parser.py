@@ -68,6 +68,15 @@ def classify(value: str) -> str:
         return "Deposit"
     if re.search(r"credit card.{0,20}(?:payment|bill|settlement)|سداد.{0,40}بطاقة|بطاقة.{0,40}سداد", text):
         return "Card payment"
+    # Managed-portfolio confirmations move value from the funding account into
+    # an investment asset.  They are not consumption expenses.  The funding
+    # bank/card message is reconciled as the other side of the same transfer.
+    if re.search(
+        r"successfully invested.{0,100}portfolio wallet|"
+        r"(?:تم|جرى).{0,30}(?:استثمار|إيداع|ايداع).{0,100}(?:محفظة|المحفظة)",
+        text,
+    ):
+        return "Transfer"
     # Ejar rent receipts say the paid rent is being transferred to the
     # landlord's bank account. The underlying event is rental income; the
     # transfer sentence only describes its settlement route.

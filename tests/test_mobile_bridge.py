@@ -238,6 +238,22 @@ def test_afaq_cash_distribution_is_imported_but_marketing_is_not():
     assert marketing is None
 
 
+def test_abyan_managed_portfolio_confirmation_is_an_investment_transfer():
+    parsed = parse_financial_message(
+        "ABYAN",
+        (
+            "The amount of 250.00 SAR has been successfully invested in the "
+            "Family portfolio wallet! You can view your wallet via the app"
+        ),
+        datetime(2026, 11, 1, 8, 21, tzinfo=UTC),
+    )
+
+    assert parsed is not None
+    assert parsed.operation_type == "Transfer"
+    assert parsed.amount == Decimal("250.00")
+    assert parsed.currency == "SAR"
+
+
 def test_ejar_rent_receipt_is_income_but_contract_notice_is_not():
     received_at = datetime(2026, 10, 23, 10, 54, tzinfo=UTC)
     receipt = parse_financial_message(
