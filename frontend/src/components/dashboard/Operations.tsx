@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, FileSearch, Send, Settings2, Sparkles, X, Zap } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { operationEngine } from '../../operations/operationEngine'
-import { getPendingImportBatches } from '../../services/importReviewService'
+import { getPendingReviewSummary } from '../../services/importReviewService'
 import Card from '../ui/Card'
 import './Operations.css'
 import { useLanguage } from '../../context/LanguageContext'
@@ -26,7 +26,7 @@ export default function Operations() {
   const [savingPreferences,setSavingPreferences]=useState(false)
   const [pendingReviewCount, setPendingReviewCount] = useState(0)
 
-  useEffect(()=>{getPendingImportBatches().then((batches)=>setPendingReviewCount(batches.reduce((total,batch)=>total+batch.operations.filter((item)=>item.status==='PENDING').length,0))).catch(()=>undefined)},[])
+  useEffect(()=>{getPendingReviewSummary().then((summary)=>setPendingReviewCount(summary.total)).catch(()=>undefined)},[])
   useEffect(()=>{getAccountPreferences().then((value)=>setQuickActionIds(getNineQuickActionIds(value.quick_action_ids??[]))).catch(()=>undefined)},[])
 
   const quickActions=quickActionIds.map((id)=>operationEngine.get(id)).filter((item): item is NonNullable<typeof item>=>item!==null)

@@ -31,7 +31,7 @@ import {
 import { APP } from '../../config/app'
 import { loadUserProfile } from '../../pages/userProfile'
 import { useLanguage } from '../../context/LanguageContext'
-import { getPendingImportBatches } from '../../services/importReviewService'
+import { getPendingReviewSummary } from '../../services/importReviewService'
 import wealthosIcon from '../../../../assets/branding/wealthos-app-icon.svg'
 
 import './Sidebar.css'
@@ -135,8 +135,8 @@ export default function Sidebar({
     return () => { window.clearInterval(timer); window.removeEventListener('wealthos-profile-updated', updateProfile); window.removeEventListener('storage', updateProfile) }
   }, [])
   useEffect(() => {
-    getPendingImportBatches()
-      .then((batches) => setPendingReviewCount(batches.reduce((total, batch) => total + batch.operations.filter((item) => item.status === 'PENDING').length, 0)))
+    getPendingReviewSummary()
+      .then((summary) => setPendingReviewCount(summary.total))
       .catch(() => setPendingReviewCount(0))
   }, [location.pathname])
   const currentHour = currentTime.getHours()

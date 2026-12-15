@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import app.database.model_registry  # noqa: F401
-from app.api.v1.document_imports import delete_batch, pending_batches, reject_file_imports, save_batch
+from app.api.v1.document_imports import delete_batch, pending_batches, pending_operations_page, reject_file_imports, save_batch
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
@@ -79,6 +79,38 @@ def test_sms_reimport_refreshes_pending_operation_time_without_duplicate():
     queue = pending_batches(db, user)
     assert [batch["id"] for batch in queue] == [refreshed["id"]]
     assert [item["id"] for item in queue[0]["operations"]] == [original_id]
+
+
+def test_pending_operations_page_returns_only_requested_rows_and_totals():
+    db = make_db()
+    user = User(email="paged-review@example.com", full_name="Paged Review Test")
+    db.add(user)
+    db.commit()
+    batch = ImportBatch(user_id=user.id, filename="phone.xml", file_size=100, file_type="application/xml")
+    batch.operations = [
+        ImportedOperation(
+            operation_type="Expense",
+            description=f"Message {index}",
+            amount=Decimal(index),
+            transaction_date=f"2026-11-{index:02d}T10:00",
+            confidence=90,
+            source_text=f"Message {index}",
+            status="PENDING",
+        )
+        for index in range(1, 13)
+    ]
+    db.add(batch)
+    db.commit()
+
+    result = pending_operations_page(page=2, page_size=10, db=db, user=user)
+
+    assert result["total"] == 12
+    assert result["pages"] == 2
+    assert result["page"] == 2
+    assert len(result["items"]) == 2
+    assert result["items"][0]["description"] == "Message 2"
+    assert result["fields_detected"] == 12
+    assert result["batches"] == [{"id": batch.id, "filename": "phone.xml", "pending_count": 12}]
 
 
 def test_reimport_refreshes_repeated_identical_sms_one_at_a_time():

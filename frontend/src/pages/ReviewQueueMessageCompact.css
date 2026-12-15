@@ -53,6 +53,12 @@
 .review-queue__verification.is-review { border-color: #ead09b; background: #fff8e9; color: #9a6305; }
 .review-queue__table .review-queue__actions { gap: .22rem; }
 .review-queue__table .review-queue__actions button { padding: .4rem .48rem; font-size: .67rem; }
+.review-queue__pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; padding: .85rem .35rem .1rem; }
+.review-queue__pagination button { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; width: max-content; min-width: 88px; padding: .48rem .7rem; border: 1px solid #d7bd73; border-radius: 8px; background: #fffaf0; color: #805800; font-size: .72rem; font-weight: 800; cursor: pointer; }
+.review-queue__pagination button:last-child { justify-self: end; }
+.review-queue__pagination button:disabled { opacity: .42; cursor: not-allowed; }
+.review-queue__pagination > span { display: grid; gap: .12rem; text-align: center; color: var(--text-primary); font-size: .76rem; font-weight: 800; }
+.review-queue__pagination small { color: var(--text-muted); font-size: .62rem; font-weight: 600; }
 
 @media (max-width: 760px) {
   .review-queue__table { display: block; min-width: 0; }

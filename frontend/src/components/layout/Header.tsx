@@ -24,7 +24,7 @@ import { useNavigate } from 'react-router-dom'
 import ThemeToggle from './ThemeToggle'
 import CurrencyMark from '../ui/CurrencyMark'
 import { useCurrency } from '../../context/CurrencyContext'
-import { getPendingImportBatches } from '../../services/importReviewService'
+import { getPendingReviewSummary } from '../../services/importReviewService'
 import { useLanguage } from '../../context/LanguageContext'
 import FormattedMoney from '../ui/FormattedMoney'
 import { formatDate } from '../../utils/dateFormat'
@@ -87,9 +87,9 @@ export default function Header({
   const audioUnlockedRef=useRef(false)
 
   useEffect(() => {
-    getPendingImportBatches().then((batches) => {
-      setPendingReviewCount(batches.reduce((total, batch) => total + batch.operations.filter((item) => item.status === 'PENDING').length, 0))
-      setDueReminderCount(batches.filter((batch) => batch.reminder_due).length)
+    getPendingReviewSummary().then((summary) => {
+      setPendingReviewCount(summary.total)
+      setDueReminderCount(summary.reminders_due)
     }).catch(() => undefined)
     Promise.all([getFinancialSummary(),getReadNotificationIds()]).then(([summary,preferences])=>{const read=new Set(preferences.read_notification_ids);setReadIds(read);setPaymentEvents(summary.recent_activity.filter(item=>item.related_reference?.startsWith('credit-card-payment:')&&!read.has(String(item.id))))}).catch(()=>setPaymentEvents([]))
   }, [notificationsOpen])

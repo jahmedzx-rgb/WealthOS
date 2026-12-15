@@ -3,8 +3,9 @@ from hashlib import sha256
 import math
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session, selectinload
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database.engine import get_db
 from app.document_imports.models import ImportBatch, ImportedOperation
@@ -109,9 +110,13 @@ def serialized_amount(item: ImportedOperation) -> float | None:
     return float(item.amount)
 
 
+def serialize_operation(item: ImportedOperation):
+    return {"id": item.id, "operation_reference": public_operation_reference(item.id), "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at}
+
+
 def serialize_batch(batch: ImportBatch, operations=None):
     selected_operations = batch.operations if operations is None else operations
-    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [{"id": item.id, "operation_reference": public_operation_reference(item.id), "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at} for item in selected_operations]}
+    return {"id": batch.id, "filename": batch.filename, "file_size": batch.file_size, "file_type": batch.file_type, "status": batch.status, "created_at": batch.created_at, "next_reminder_at": batch.next_reminder_at, "reminder_due": reminder_is_due(batch.next_reminder_at), "operations": [serialize_operation(item) for item in selected_operations]}
 
 
 def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
@@ -187,6 +192,74 @@ def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_
     if repairs:
         db.commit()
     return [serialize_batch(batch) for batch in batches]
+
+
+@router.get("/operations/pending-page")
+def pending_operations_page(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=10, le=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Return one lightweight review page without reparsing or loading every message."""
+    pending = (
+        db.query(ImportedOperation)
+        .join(ImportBatch)
+        .filter(
+            ImportBatch.user_id == user.id,
+            ImportBatch.status == "PENDING_REVIEW",
+            ImportedOperation.status == "PENDING",
+        )
+    )
+    total = pending.count()
+    pages = max(1, math.ceil(total / page_size))
+    current_page = min(page, pages)
+    items = (
+        pending.options(joinedload(ImportedOperation.batch))
+        .order_by(ImportedOperation.transaction_date.desc(), ImportedOperation.id.desc())
+        .offset((current_page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    batches = (
+        db.query(ImportBatch)
+        .filter(ImportBatch.user_id == user.id, ImportBatch.status == "PENDING_REVIEW")
+        .order_by(ImportBatch.created_at.desc())
+        .all()
+    )
+    pending_counts = dict(
+        db.query(ImportedOperation.batch_id, func.count(ImportedOperation.id))
+        .join(ImportBatch)
+        .filter(
+            ImportBatch.user_id == user.id,
+            ImportBatch.status == "PENDING_REVIEW",
+            ImportedOperation.status == "PENDING",
+        )
+        .group_by(ImportedOperation.batch_id)
+        .all()
+    )
+    fields_detected = pending.filter(
+        ImportedOperation.amount.is_not(None),
+        ImportedOperation.transaction_date.is_not(None),
+        ImportedOperation.operation_type != "Unclassified",
+    ).count()
+    return {
+        "items": [
+            {**serialize_operation(item), "filename": item.batch.filename, "batch_id": item.batch_id}
+            for item in items
+        ],
+        "batches": [
+            {"id": batch.id, "filename": batch.filename, "pending_count": pending_counts.get(batch.id, 0)}
+            for batch in batches
+            if pending_counts.get(batch.id, 0) > 0
+        ],
+        "page": current_page,
+        "page_size": page_size,
+        "pages": pages,
+        "total": total,
+        "fields_detected": fields_detected,
+        "reminders_due": sum(1 for batch in batches if reminder_is_due(batch.next_reminder_at)),
+    }
 
 
 @router.get("/batches")
