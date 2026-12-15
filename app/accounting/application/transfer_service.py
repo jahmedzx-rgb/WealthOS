@@ -11,6 +11,7 @@ from app.accounting.services.funds_transfer_service import (
     FundsTransferService,
 )
 from app.accounting.models import BankAccount, JournalEntry, JournalLine
+from app.investing.models.investment_platform import InvestmentPlatform
 
 
 class TransferService:
@@ -38,6 +39,8 @@ class TransferService:
         )
         from_bank = None
         to_bank = None
+        from_platform = None
+        to_platform = None
         if request.from_account_code == 1120:
             if request.from_bank_account_id is None:
                 raise ValueError("اختر الحساب البنكي المصدر.")
@@ -52,12 +55,40 @@ class TransferService:
             to_bank = self.db.query(BankAccount).filter(BankAccount.id == request.to_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).first()
             if to_bank is None:
                 raise ValueError("لم يتم العثور على الحساب البنكي الوجهة.")
+        if request.from_investment_platform_id is not None:
+            if request.from_account_code != 1130:
+                raise ValueError("يجب أن يستخدم رصيد المنصة حساب نقد الوسطاء والمنصات.")
+            from_platform = self.db.query(InvestmentPlatform).filter(
+                InvestmentPlatform.id == request.from_investment_platform_id,
+                InvestmentPlatform.user_id == self.funds_transfer_service.user_id,
+                InvestmentPlatform.is_active.is_(True),
+            ).with_for_update().first()
+            if from_platform is None:
+                raise ValueError("لم يتم العثور على منصة التحويل المصدر.")
+            if from_platform.cash_balance < request.amount:
+                raise ValueError("لا يحتوي رصيد المنصة المصدر على مبلغ كافٍ.")
+        if request.to_investment_platform_id is not None:
+            if request.to_account_code != 1130:
+                raise ValueError("يجب أن يستخدم رصيد المنصة حساب نقد الوسطاء والمنصات.")
+            to_platform = self.db.query(InvestmentPlatform).filter(
+                InvestmentPlatform.id == request.to_investment_platform_id,
+                InvestmentPlatform.user_id == self.funds_transfer_service.user_id,
+                InvestmentPlatform.is_active.is_(True),
+            ).with_for_update().first()
+            if to_platform is None:
+                raise ValueError("لم يتم العثور على منصة التحويل الوجهة.")
+        if from_platform and to_platform and from_platform.id == to_platform.id:
+            raise ValueError("يجب أن تختلف منصة التحويل المصدر عن الوجهة.")
+        if from_platform and to_bank and from_platform.currency_code != to_bank.currency_code:
+            raise ValueError("تتطلب عملية التحويل تطابق عملة المنصة والحساب البنكي.")
+        if from_bank and to_platform and from_bank.currency_code != to_platform.currency_code:
+            raise ValueError("تتطلب عملية التحويل تطابق عملة الحساب البنكي والمنصة.")
         if from_bank and to_bank:
             if from_bank.id == to_bank.id:
                 raise ValueError("يجب أن يختلف الحساب البنكي المصدر عن الوجهة.")
             if from_bank.currency_code != to_bank.currency_code:
                 raise ValueError("تتطلب التحويلات البنكية المباشرة تطابق العملات.")
-        if request.from_account_code != 1120:
+        if request.from_account_code != 1120 and from_platform is None:
             available = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.funds_transfer_service.user_id, JournalLine.account_id == from_account.id).scalar()
             if request.amount > available:
                 raise ValueError("لا يحتوي الحساب المصدر على رصيد كافٍ.")
@@ -75,5 +106,9 @@ class TransferService:
             from_bank.current_balance -= request.amount
         if to_bank:
             to_bank.current_balance += request.amount
+        if from_platform:
+            from_platform.cash_balance -= request.amount
+        if to_platform:
+            to_platform.cash_balance += request.amount
         self.db.commit()
         return entry

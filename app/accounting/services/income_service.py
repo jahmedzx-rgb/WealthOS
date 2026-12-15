@@ -13,6 +13,7 @@ from app.accounting.models.rental_schedule import RentalSchedule
 from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import statement_view, validate_card_date
+from app.investing.models.investment_platform import InvestmentPlatform
 
 
 class IncomeService:
@@ -34,12 +35,23 @@ class IncomeService:
         )
         bank_account = None
         credit_card = None
+        investment_platform = None
         if request.destination_bank_account_id is not None:
             if destination_account.code != 1120:
                 raise ValueError("لا يمكن ربط الحساب البنكي إلا بحسابات البنوك في دفتر الأستاذ.")
             bank_account = self.db.query(BankAccount).filter(BankAccount.id == request.destination_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).first()
             if bank_account is None:
                 raise ValueError("لم يتم العثور على حساب الوجهة البنكي المحدد.")
+        if request.destination_investment_platform_id is not None:
+            if destination_account.code != 1130:
+                raise ValueError("لا يمكن ربط المنصة الاستثمارية إلا بحساب نقد الوسطاء والمنصات.")
+            investment_platform = self.db.query(InvestmentPlatform).filter(
+                InvestmentPlatform.id == request.destination_investment_platform_id,
+                InvestmentPlatform.user_id == self.funds_transfer_service.user_id,
+                InvestmentPlatform.is_active.is_(True),
+            ).with_for_update().first()
+            if investment_platform is None:
+                raise ValueError("لم يتم العثور على المنصة الاستثمارية المحددة.")
 
         income_source = (
             request.accounting_category
@@ -133,6 +145,8 @@ class IncomeService:
         if credit_card is not None:
             credit_card.current_balance -= request.amount
             credit_card.statement_balance = max(outstanding_statement - request.amount, 0)
+        if investment_platform is not None:
+            investment_platform.cash_balance += request.amount
         if income_source == "RENTAL" and request.linked_source and request.linked_source.startswith("property:") and request.rent_frequency and request.next_rent_due_date:
             schedule = self.db.query(RentalSchedule).filter(
                 RentalSchedule.user_id == self.funds_transfer_service.user_id,

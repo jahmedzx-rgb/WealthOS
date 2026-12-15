@@ -436,7 +436,8 @@ def financial_platform_catalog():
 
 def _platform_dict(item: InvestmentPlatform):
     return {"id": item.id, "code": item.code, "name": item.name, "name_ar": item.name_ar,
-            "country": item.country, "website": item.website, "services": item.services}
+            "country": item.country, "website": item.website, "services": item.services,
+            "cash_balance": item.cash_balance, "currency_code": item.currency_code}
 
 
 @router.get("/financial-platforms")

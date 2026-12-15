@@ -13,6 +13,10 @@ class TransferRequest(BaseModel):
 
     to_bank_account_id: int | None = Field(default=None, gt=0)
 
+    from_investment_platform_id: int | None = Field(default=None, gt=0)
+
+    to_investment_platform_id: int | None = Field(default=None, gt=0)
+
     amount: Decimal = Field(..., gt=0)
 
     transaction_date: datetime

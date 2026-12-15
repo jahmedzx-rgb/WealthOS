@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, ForeignKey, JSON, String
+from decimal import Decimal
+
+from sqlalchemy import Boolean, ForeignKey, JSON, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -15,4 +17,6 @@ class InvestmentPlatform(Base):
     country: Mapped[str | None] = mapped_column(String(80), nullable=True)
     website: Mapped[str | None] = mapped_column(String(255), nullable=True)
     services: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    cash_balance: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0"))
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="SAR")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

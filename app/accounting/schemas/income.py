@@ -18,6 +18,7 @@ class IncomeRequest(BaseModel):
     )
     destination_bank_account_id: int | None = Field(default=None, gt=0)
     destination_credit_card_id: int | None = Field(default=None, gt=0)
+    destination_investment_platform_id: int | None = Field(default=None, gt=0)
 
     amount: Decimal = Field(
         ...,
@@ -45,6 +46,7 @@ class IncomeRequest(BaseModel):
         destinations = sum(value is not None for value in (
             self.destination_bank_account_id,
             self.destination_credit_card_id,
+            self.destination_investment_platform_id,
         ))
         if destinations > 1:
             raise ValueError("Select only one income destination.")

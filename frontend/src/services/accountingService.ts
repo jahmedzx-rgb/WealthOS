@@ -21,6 +21,7 @@ type IncomeRequest = {
   income_source: string
   accounting_category?: string
   destination_account_code: number
+  destination_investment_platform_id?: number
   destination_bank_account_id?: number
   destination_credit_card_id?: number
   amount: number

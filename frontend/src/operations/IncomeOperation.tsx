@@ -18,6 +18,7 @@ import { useLanguage } from '../context/LanguageContext'
 import { useCurrency } from '../context/CurrencyContext'
 import LookupSelect from '../components/LookupSelect'
 import { bankIdentityKey } from '../components/ui/BankIdentity'
+import { getFinancialPlatforms, type FinancialPlatform } from '../services/financialPlatformService'
 
 type AccountingCategory = 'SALARY' | 'RENTAL' | 'DIVIDEND' | 'INTEREST' | 'BUSINESS' | 'CAPITAL_GAIN' | 'CASHBACK' | 'OTHER'
 type IncomeTypeDefinition = { value: string; label: string; group: string; accountingSource: AccountingCategory; reference?: 'RENTAL' | 'DIVIDEND' | 'INTEREST'; icon: LucideIcon }
@@ -119,6 +120,7 @@ export default function IncomeOperation() {
   const financial=useFinancialSummary()
   const portfolio=usePortfolio('consolidated')
   const [properties,setProperties]=useState<PropertyAsset[]>([])
+  const [investmentPlatforms,setInvestmentPlatforms]=useState<FinancialPlatform[]>([])
   const [activeIncomeSources, setActiveIncomeSources] = useState<IncomeType[]>(loadActiveIncomeTypes)
   const [incomeSource, setIncomeSource] = useState(() => {
     const active = loadActiveIncomeTypes()
@@ -154,6 +156,8 @@ export default function IncomeOperation() {
     setTransactionDate(new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16))
     setHeaderActionsTarget(document.getElementById('income-operation-header-actions'))
   }, [])
+
+  useEffect(()=>{getFinancialPlatforms().then(setInvestmentPlatforms).catch(()=>setInvestmentPlatforms([]))},[])
 
   useEffect(()=>{
     if(!imported.draft)return
@@ -237,11 +241,13 @@ export default function IncomeOperation() {
   const destinationCards=financial.data?.credit_cards??[]
   const selectedAccount = destinationAccounts.find((account) => `bank:${account.id}` === destinationCode || String(account.id) === destinationCode)
   const selectedCard = destinationCards.find((card) => `card:${card.id}` === destinationCode)
+  const selectedPlatform = investmentPlatforms.find((platform) => `platform:${platform.id}` === destinationCode)
   const isCashback = selectedType.accountingSource === 'CASHBACK'
   const bankDestinationOptions={label:t('Bank Accounts'),options:[...destinationAccounts].sort((a,b)=>bankIdentityKey(a.bank_name).localeCompare(bankIdentityKey(b.bank_name))||a.id-b.id).map(account=>{const last4=account.account_identifier.replace(/\D/g,'').slice(-4);return{value:`bank:${account.id}`,label:`${account.bank_name}${last4?` · ••••${last4}`:''}`}})}
   const cardDestinationOptions={label:t('Credit Cards'),options:[...destinationCards].sort((a,b)=>bankIdentityKey(a.issuer_bank).localeCompare(bankIdentityKey(b.issuer_bank))||a.id-b.id).map(card=>({value:`card:${card.id}`,label:`${card.issuer_bank} · ${card.card_name} · •• ${card.last4}`}))}
-  const destinationOptions=isCashback?[cardDestinationOptions,bankDestinationOptions]:[bankDestinationOptions]
-  const destinationLabel=selectedCard?`${selectedCard.issuer_bank} · ${selectedCard.card_name}`:selectedAccount?.account_name
+  const platformDestinationOptions={label:t('Investment Platforms'),options:investmentPlatforms.filter(platform=>platform.id).map(platform=>({value:`platform:${platform.id}`,label:`${language==='ar'?platform.name_ar:platform.name} · ${platform.currency_code??'SAR'}`}))}
+  const destinationOptions=isCashback?[cardDestinationOptions,bankDestinationOptions]:[bankDestinationOptions,platformDestinationOptions]
+  const destinationLabel=selectedCard?`${selectedCard.issuer_bank} · ${selectedCard.card_name}`:selectedPlatform?(language==='ar'?selectedPlatform.name_ar:selectedPlatform.name):selectedAccount?.account_name
   const rentalProperties=properties.filter(item=>!item.income_type||propertyIncomeTabs[item.income_type]===incomeSource)
   const incomePositions=(portfolio.data?.positions??[]).filter(item=>selectedType.value==='FUND_DISTRIBUTION'?['ETF','REIT'].includes(item.security_type):!['ETF','REIT'].includes(item.security_type))
   const linkedSources:Record<string,string[]>={
@@ -407,9 +413,10 @@ export default function IncomeOperation() {
       const posted=await recordIncome({
         income_source: selectedType.value,
         accounting_category: selectedType.accountingSource,
-        destination_account_code: selectedCard ? 2110 : 1120,
+        destination_account_code: selectedCard ? 2110 : selectedPlatform ? 1130 : 1120,
         destination_bank_account_id: selectedAccount?.id,
         destination_credit_card_id: selectedCard?.id,
+        destination_investment_platform_id: selectedPlatform?.id,
         amount: numericAmount,
         transaction_date: transactionDate,
         description: entryDescription,
@@ -533,7 +540,7 @@ export default function IncomeOperation() {
         <div className="income-operation__fields income-operation__fields--two">
           <div className="income-operation__destination-account">
             <LookupSelect label={<><WalletCards size={14}/> {t("حساب الوجهة")}</>} value={destinationCode} options={destinationOptions} placeholder={t(isCashback?'Select Credit Card or Bank Account':'اختر الحساب البنكي')} searchable={false} menuPlacement="bottom" onChange={setDestinationCode}/>
-            <small>{selectedCard?`${t('Credit Card')} · ${selectedCard.currency_code}`:selectedAccount?`${selectedAccount.account_type} · ${selectedAccount.currency_code}`:t(isCashback?'Select a credit card or bank account.':'أضف حسابًا بنكيًا أولًا.')}</small>
+            <small>{selectedCard?`${t('Credit Card')} · ${selectedCard.currency_code}`:selectedPlatform?`${t('Platform Cash')} · ${selectedPlatform.currency_code??'SAR'} · ${t('Available Cash')} ${Number(selectedPlatform.cash_balance??0).toFixed(2)}`:selectedAccount?`${selectedAccount.account_type} · ${selectedAccount.currency_code}`:t(isCashback?'Select a credit card or bank account.':'اختر حسابًا بنكيًا أو رصيد منصة.')}</small>
           </div>
 
           <label>

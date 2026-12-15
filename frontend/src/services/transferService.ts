@@ -5,6 +5,8 @@ type TransferRequest = {
   to_account_code: number
   from_bank_account_id?: number
   to_bank_account_id?: number
+  from_investment_platform_id?: number
+  to_investment_platform_id?: number
   amount: number
   transaction_date: string
   description: string
