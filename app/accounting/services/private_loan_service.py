@@ -9,6 +9,7 @@ from app.core.models.user import User
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
+from app.core.balance_policy import has_insufficient_balance
 
 
 class PrivateLoanService:
@@ -106,7 +107,7 @@ class PrivateLoanService:
         bank = None
         if request.mode == 'BANK':
             bank = self._bank(request.bank_account_id)
-            if bank.current_balance < request.amount:
+            if has_insufficient_balance(bank.current_balance, request.amount):
                 raise ValueError('The payment bank account has insufficient funds.')
             reference = f'private-loan-payment:{loan.id}:bank-account:{bank.id}'
             lines = [self._line(2220, debit=request.amount), self._line(1120, credit=request.amount)]

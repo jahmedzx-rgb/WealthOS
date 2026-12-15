@@ -11,6 +11,7 @@ from app.accounting.services.funds_transfer_service import (
 )
 from app.investing.services.portfolio_service import PortfolioService
 from app.accounting.models.bank_account import BankAccount
+from app.core.balance_policy import has_insufficient_balance
 
 
 class AddCashService:
@@ -32,7 +33,7 @@ class AddCashService:
         ).with_for_update().first()
         if bank is None:
             raise ValueError("اختر حساب مصدر بنكيًا صالحًا.")
-        if bank.current_balance < request.amount:
+        if has_insufficient_balance(bank.current_balance, request.amount):
             raise ValueError(f"الرصيد البنكي غير كافٍ. المتاح: {bank.current_balance:.2f} {bank.currency_code}.")
         if bank.currency_code != portfolio.base_currency.code:
             raise ValueError("يجب أن تتطابق عملتا الحساب البنكي والمحفظة للتمويل المباشر.")

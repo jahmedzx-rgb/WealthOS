@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     WEB_MAX_USERS: int = 3
     COOKIE_SECURE: bool = True
     TRUSTED_HOSTS: str = "localhost,127.0.0.1,testserver"
+    # Temporary historical reconstruction switch. Disable after the replay.
+    HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES: bool = False
 
     DATABASE_URL: str
     ALPHA_VANTAGE_API_KEY: str | None = None

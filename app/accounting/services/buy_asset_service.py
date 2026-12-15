@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.accounting.models import Account, BankAccount, JournalEntry, JournalLine
 from app.accounting.schemas.buy_asset import BuyAssetRequest
+from app.core.balance_policy import has_insufficient_balance
 
 
 class BuyAssetService:
@@ -35,7 +36,7 @@ class BuyAssetService:
             available = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.user_id, JournalLine.account_id == payment_account.id).scalar() or Decimal("0")
             currency = "SAR"
             reference = f"asset-purchase:{request.asset_account_code}:cash-on-hand"
-        if request.amount > available:
+        if has_insufficient_balance(available, request.amount):
             raise ValueError(f"Purchase amount exceeds the available balance of {available:.2f} {currency}.")
 
         entry = JournalEntry(user_id=self.user_id, description=request.description, transaction_date=request.transaction_date, related_reference=reference)

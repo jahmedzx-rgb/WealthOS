@@ -8,6 +8,7 @@ from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.models.position import Position
+from app.core.balance_policy import has_insufficient_balance
 from app.investing.models.security import Security
 from app.investing.services.market_price_service import MarketPriceService
 from app.investing.services.portfolio_service import PortfolioService
@@ -35,7 +36,7 @@ class OpeningPortfolioService:
         portfolio = PortfolioService(self.db).get(portfolio_id, self.user_id)
         if portfolio.cash_balance != 0 or self.db.query(Position.id).filter(Position.portfolio_id == portfolio.id, Position.quantity != 0).first():
             raise ValueError("Opening portfolio balance can only be recorded for an empty portfolio.")
-        if cash_balance < 0 or not positions:
+        if has_insufficient_balance(cash_balance, Decimal("0")) or not positions:
             raise ValueError("Enter at least one historical position and a non-negative cash balance.")
 
         investment_resolver = InvestmentAccountResolver(self.db)
@@ -102,7 +103,7 @@ class OpeningPortfolioService:
         existing = {item.security_id: item for item in self.db.query(Position).filter(Position.portfolio_id == portfolio.id).all()}
         if not existing:
             raise ValueError("Record the opening portfolio balance before correcting it.")
-        if cash_balance < 0 or not positions:
+        if has_insufficient_balance(cash_balance, Decimal("0")) or not positions:
             raise ValueError("Enter at least one historical position and a non-negative cash balance.")
 
         investment_resolver = InvestmentAccountResolver(self.db)

@@ -139,3 +139,24 @@ def test_bank_to_bank_transfer_updates_real_accounts_without_changing_total_cash
     assert sum((line.credit for line in lines), Decimal("0")) == Decimal("200")
     assert db.get(BankAccount,1).current_balance == Decimal("1800")
     assert db.get(BankAccount,2).current_balance == Decimal("500")
+
+
+def test_historical_replay_can_overdraw_bank_account(monkeypatch):
+    monkeypatch.setenv("HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES", "true")
+    db = make_db(); date = datetime(2026, 8, 9, 14, 30, tzinfo=UTC)
+    source = db.get(BankAccount, 1); source.current_balance = Decimal("0")
+    db.add(BankAccount(id=2,user_id=1,bank_name="Other Bank",account_type="CURRENT",account_name="Savings",account_identifier="SA0002",current_balance=Decimal("0"),currency_code="SAR")); db.commit()
+    TransferService(db, 1).execute(TransferRequest(from_account_code=1120,to_account_code=1120,from_bank_account_id=1,to_bank_account_id=2,amount=Decimal("200"),transaction_date=date,description="Historical transfer"))
+    db.expire_all()
+    assert db.get(BankAccount,1).current_balance == Decimal("-200")
+    assert db.get(BankAccount,2).current_balance == Decimal("200")
+
+
+def test_historical_replay_can_exceed_source_card_limit(monkeypatch):
+    monkeypatch.setenv("HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES", "true")
+    db = make_db(); date = datetime(2026, 8, 9, 15, 0, tzinfo=UTC)
+    db.add(CreditCardAccount(id=2,user_id=1,issuer_bank="Source",card_name="Mastercard",last4="5678",credit_limit=Decimal("5000"),current_balance=Decimal("4900"),statement_balance=Decimal("100"),minimum_monthly_payment=Decimal("10"),currency_code="SAR")); db.commit()
+    CardPaymentService(db).execute(CardPaymentRequest(credit_card_id=1,bank_account_id=None,payment_credit_card_id=2,credit_card_account_code=2110,payment_account_code=2110,amount=Decimal("200"),transaction_date=date,description="Historical card rotation"))
+    db.expire_all()
+    assert db.get(CreditCardAccount,1).current_balance == Decimal("800")
+    assert db.get(CreditCardAccount,2).current_balance == Decimal("5100")

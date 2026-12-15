@@ -14,6 +14,7 @@ from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import statement_view, validate_card_date
 from app.investing.models.investment_platform import InvestmentPlatform
+from app.core.balance_policy import has_insufficient_balance
 
 
 class IncomeService:
@@ -70,7 +71,7 @@ class IncomeService:
             ).with_for_update().first()
             if credit_card is None:
                 raise ValueError("The selected credit card was not found.")
-            if request.amount > credit_card.current_balance:
+            if has_insufficient_balance(credit_card.current_balance, request.amount):
                 raise ValueError("Cashback cannot exceed the card's outstanding balance.")
             validate_card_date(credit_card, request.transaction_date)
 

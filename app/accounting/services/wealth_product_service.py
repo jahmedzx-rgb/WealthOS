@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.accounting.models import Account, AlternativeInvestment, BankAccount, JournalEntry, JournalLine, SavingCircle
 from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, SavingCircleRequest
+from app.core.balance_policy import has_insufficient_balance
 
 
 class WealthProductService:
@@ -17,7 +18,7 @@ class WealthProductService:
             raise ValueError("Funding bank account was not found.")
         if bank.currency_code != currency_code:
             raise ValueError("The bank account and investment currencies must match.")
-        if bank.current_balance < amount:
+        if has_insufficient_balance(bank.current_balance, amount):
             raise ValueError("The selected bank account does not have sufficient funds.")
         return bank
 

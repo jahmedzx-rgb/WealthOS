@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.accounting.models import Account, BankAccount, JournalEntry, JournalLine
 from app.accounting.schemas.buy_property import BuyPropertyRequest
 from app.accounting.models.property_asset import PropertyAsset
+from app.core.balance_policy import has_insufficient_balance
 
 
 class BuyPropertyService:
@@ -33,7 +34,7 @@ class BuyPropertyService:
             available_balance = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.user_id, JournalLine.account_id == payment_ledger.id).scalar() or Decimal("0")
             currency = "SAR"
             related_reference = "property-purchase:cash-on-hand"
-        if total_cost > available_balance:
+        if has_insufficient_balance(available_balance, total_cost):
             raise ValueError(f"إجمالي الشراء شامل الضريبة يتجاوز الرصيد المتاح {available_balance:.2f} {currency}.")
 
         entry = JournalEntry(

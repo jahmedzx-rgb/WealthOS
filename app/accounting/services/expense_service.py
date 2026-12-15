@@ -4,6 +4,7 @@ from app.accounting.models import Account, BankAccount, JournalEntry, JournalLin
 from app.accounting.schemas.expense import ExpenseRequest
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import validate_card_date
+from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 
 
 class ExpenseService:
@@ -28,7 +29,7 @@ class ExpenseService:
         ).first()
         if bank is None:
             raise ValueError("لم يتم العثور على حساب السداد المحدد.")
-        if request.amount > bank.current_balance:
+        if has_insufficient_balance(bank.current_balance, request.amount):
             raise ValueError(
                 f"Expense amount exceeds the available balance of {bank.current_balance:.2f} {bank.currency_code}."
             )
@@ -71,7 +72,7 @@ class ExpenseService:
         if card is None:
             raise ValueError('Credit card not found.')
         validate_card_date(card, request.transaction_date)
-        if card.current_balance + request.amount > card.credit_limit:
+        if exceeds_credit_limit(card.current_balance, request.amount, card.credit_limit):
             raise ValueError('Expense exceeds the available credit limit.')
         if card.currency_code != 'SAR':
             raise ValueError('Card expenses currently require a SAR card.')

@@ -11,6 +11,7 @@ from app.accounting.services.funds_transfer_service import (
 )
 from app.investing.services.portfolio_service import PortfolioService
 from app.accounting.models.bank_account import BankAccount
+from app.core.balance_policy import has_insufficient_balance
 
 
 class WithdrawCashService:
@@ -26,7 +27,7 @@ class WithdrawCashService:
         request: WithdrawCashRequest,
     ):
         portfolio = PortfolioService(self.db).get(request.portfolio_id, self.funds_transfer_service.user_id)
-        if portfolio.cash_balance < request.amount:
+        if has_insufficient_balance(portfolio.cash_balance, request.amount):
             raise ValueError(f"الرصيد النقدي في المحفظة غير كافٍ. المتاح: {portfolio.cash_balance:.2f}.")
         bank = self.db.query(BankAccount).filter(BankAccount.id == request.destination_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).with_for_update().first()
         if bank is None:

@@ -16,6 +16,7 @@ from app.accounting.models.deposit import Deposit
 from app.accounting.models.property_asset import PropertyAsset
 from app.accounting.models.month_close import MonthClose
 from app.accounting.services.card_statement_service import statement_view
+from app.core.balance_policy import historical_replay_allows_negative_balances
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.distribution_announcement import DistributionAnnouncement
 from app.investing.models.position import Position
@@ -439,6 +440,7 @@ class FinancialSummaryService:
         recent_activity = sorted(recent_activity, key=lambda item: (item["transaction_date"].replace(tzinfo=None), item["id"]), reverse=True)[:8]
 
         return {
+            "allow_negative_balances_for_history_import": historical_replay_allows_negative_balances(),
             "total_assets": assets,
             "total_liabilities": liabilities,
             "net_worth": assets - liabilities,

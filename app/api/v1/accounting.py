@@ -58,6 +58,7 @@ from app.database.engine import get_db
 from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest
 from app.accounting.services.loan_service import LoanService
 from app.accounting.services.financial_summary_service import FinancialSummaryService
+from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 from app.accounting.services.wealth_analytics_service import WealthAnalyticsService
 from app.accounting.models.account import Account
 from app.api.v1.account import current_user
@@ -158,9 +159,9 @@ def correct_expense_credit_card(entry_id: int, request: ExpenseCreditCardCorrect
     if liability_line is None:
         raise HTTPException(status_code=422, detail="The expense liability amount could not be determined.")
     amount = liability_line.credit
-    if source_card.current_balance < amount:
+    if has_insufficient_balance(source_card.current_balance, amount):
         raise HTTPException(status_code=422, detail="The source card balance is lower than this expense.")
-    if target_card.current_balance + amount > target_card.credit_limit:
+    if exceeds_credit_limit(target_card.current_balance, amount, target_card.credit_limit):
         raise HTTPException(status_code=422, detail="Moving this expense exceeds the destination card limit.")
     source_card.current_balance -= amount
     target_card.current_balance += amount

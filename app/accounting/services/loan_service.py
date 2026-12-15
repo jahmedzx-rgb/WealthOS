@@ -14,6 +14,7 @@ from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
+from app.core.balance_policy import has_insufficient_balance
 from app.core.models.user import User
 
 
@@ -149,7 +150,7 @@ class LoanService:
         bank_record = self.db.query(BankAccount).filter(BankAccount.id == request.payment_bank_account_id, BankAccount.user_id == self.user_id).first()
         if bank_record is None:
             raise ValueError("Select a valid settlement bank account.")
-        if bank_record.current_balance < request.settlement_amount:
+        if has_insufficient_balance(bank_record.current_balance, request.settlement_amount):
             raise ValueError("The settlement bank account does not have sufficient funds.")
         outstanding = loan.outstanding_balance
         lines = [JournalLineInput(account_id=liability.id, debit=outstanding, credit=Decimal("0.00")), JournalLineInput(account_id=bank.id, debit=Decimal("0.00"), credit=request.settlement_amount)]
@@ -186,7 +187,7 @@ class LoanService:
         ).with_for_update().first()
         if bank_record is None or bank_record.currency_code != "SAR":
             raise ValueError("Select a valid SAR bank account.")
-        if bank_record.current_balance < request.amount:
+        if has_insufficient_balance(bank_record.current_balance, request.amount):
             raise ValueError("The selected bank account does not have sufficient funds.")
 
         details = dict(loan.private_details or {})

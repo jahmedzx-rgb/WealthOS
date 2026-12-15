@@ -15,6 +15,7 @@ from app.investing.repositories.security_repository import (
 from app.investing.repositories.trade_repository import TradeRepository
 from app.investing.services.position_service import PositionService
 from app.investing.models.portfolio import Portfolio
+from app.core.balance_policy import has_insufficient_balance
 
 
 class BuyStockService:
@@ -67,7 +68,7 @@ class BuyStockService:
 
         total_cost = (quantity * price) + commission
 
-        if portfolio.cash_balance < total_cost:
+        if has_insufficient_balance(portfolio.cash_balance, total_cost):
             raise ValueError(
                 f"Insufficient portfolio cash. Available: {portfolio.cash_balance:.2f}; required: {total_cost:.2f}. Fund the portfolio before buying."
             )

@@ -22,10 +22,12 @@ import './TradeOperationEnhancements.css'
 import { postingReference, toLocalDateTime, useImportedOperationDraft } from '../hooks/useImportedOperationDraft'
 import { useLanguage } from '../context/LanguageContext'
 import { formatDisplayNumber, formatDisplayPercent } from '../utils/localeFormat'
+import { useFinancialSummary } from '../hooks/useFinancialSummary'
 
 export default function TradeOperation() {
   const { t, language } = useLanguage()
   const imported=useImportedOperationDraft()
+  const financial=useFinancialSummary()
   const [searchParams] = useSearchParams()
   const {
     portfolios,
@@ -98,7 +100,7 @@ export default function TradeOperation() {
   const totalValue=priceIncludesFees?enteredTradeValue:netTradeValue+calculatedCommission
   const selectedPortfolio=portfolios.find(item=>item.id===Number(portfolioId))
   const requiredCash=totalValue
-  const insufficientCash=side==='BUY'&&Boolean(portfolioId)&&requiredCash>(selectedPortfolio?.cash_balance??0)
+  const insufficientCash=!financial.data?.allow_negative_balances_for_history_import&&side==='BUY'&&Boolean(portfolioId)&&requiredCash>(selectedPortfolio?.cash_balance??0)
   useEffect(()=>{if(!securityId){setDistributionPreview(null);setDistributionAuto(false);return}let active=true;setDistributionLoading(true);getNextDistribution(Number(securityId)).then(result=>{if(!active)return;setDistributionPreview(result);if(result.available){if(result.date_kind==='payment'&&result.distribution_date)setDistributionDate(result.distribution_date);setDistributionAuto(true)}}).catch(()=>{if(active)setDistributionPreview({available:false,sources_checked:[]})}).finally(()=>{if(active)setDistributionLoading(false)});return()=>{active=false}},[securityId])
   useEffect(()=>{if(distributionAuto&&distributionPreview?.amount_per_unit!=null&&Number(quantity)>0)setExpectedDistribution((distributionPreview.amount_per_unit*Number(quantity)).toFixed(2))},[quantity,distributionAuto,distributionPreview?.amount_per_unit])
 

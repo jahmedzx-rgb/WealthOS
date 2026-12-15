@@ -12,6 +12,7 @@ from app.accounting.services.funds_transfer_service import (
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.bank_account import BankAccount
 from app.accounting.services.card_statement_service import validate_card_date, statement_view
+from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 
 
 class CardPaymentService:
@@ -46,7 +47,7 @@ class CardPaymentService:
             ).first()
             if bank is None:
                 raise ValueError("The selected bank account was not found.")
-            if request.amount > bank.current_balance:
+            if has_insufficient_balance(bank.current_balance, request.amount):
                 raise ValueError("The payment exceeds the selected bank account balance.")
         else:
             if request.payment_credit_card_id == request.credit_card_id:
@@ -59,7 +60,7 @@ class CardPaymentService:
             if source_card is None:
                 raise ValueError("The selected payment card was not found.")
             validate_card_date(source_card, request.transaction_date)
-            if source_card.current_balance + request.amount > source_card.credit_limit:
+            if exceeds_credit_limit(source_card.current_balance, request.amount, source_card.credit_limit):
                 raise ValueError("The SADAD payment exceeds the source card's available credit.")
             source_statement = statement_view(self.db, source_card)['statement_balance']
         payment_account = self.account_resolver.get_by_code(2110 if source_card is not None else request.payment_account_code)

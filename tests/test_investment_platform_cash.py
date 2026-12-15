@@ -58,3 +58,35 @@ def test_platform_distribution_then_bank_withdrawal_preserves_remaining_cash():
     assert db.get(InvestmentPlatform, 1).cash_balance == Decimal("0.34")
     assert db.get(BankAccount, 1).current_balance == Decimal("45.00")
 
+
+def test_historical_replay_can_overdraw_platform_until_older_income_is_posted(monkeypatch):
+    monkeypatch.setenv("HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES", "true")
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Account.__table__, JournalEntry.__table__, JournalLine.__table__,
+        BankAccount.__table__, InvestmentPlatform.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="owner@example.com", full_name="Owner"))
+    db.add_all([
+        Account(code=1120, name="Bank Accounts", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=1130, name="Brokerage and Platform Cash", account_type="ASSET", normal_balance="DEBIT"),
+        BankAccount(id=1, user_id=1, bank_name="D360", account_type="CURRENT", account_name="Main",
+                    account_identifier="6042", current_balance=Decimal("0"), currency_code="SAR"),
+        InvestmentPlatform(id=1, user_id=1, code="AFAQ", name="Afaq Capital", name_ar="آفاق المالية",
+                           country="Saudi Arabia", services=["ALTERNATIVE_INVESTMENTS"],
+                           cash_balance=Decimal("0"), currency_code="SAR", is_active=True),
+    ])
+    db.commit()
+
+    TransferService(db, 1).execute(TransferRequest(
+        from_account_code=1130, to_account_code=1120,
+        from_investment_platform_id=1, to_bank_account_id=1,
+        amount=Decimal("45.00"), transaction_date=datetime(2026, 11, 1, 10, 1, tzinfo=UTC),
+        description="Afaq withdrawal to D360",
+    ))
+
+    db.expire_all()
+    assert db.get(InvestmentPlatform, 1).cash_balance == Decimal("-45.00")
+    assert db.get(BankAccount, 1).current_balance == Decimal("45.00")
+

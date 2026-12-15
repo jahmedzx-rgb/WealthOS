@@ -12,6 +12,7 @@ from app.accounting.services.funds_transfer_service import (
 )
 from app.accounting.models import BankAccount, JournalEntry, JournalLine
 from app.investing.models.investment_platform import InvestmentPlatform
+from app.core.balance_policy import has_insufficient_balance
 
 
 class TransferService:
@@ -47,7 +48,7 @@ class TransferService:
             from_bank = self.db.query(BankAccount).filter(BankAccount.id == request.from_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).first()
             if from_bank is None:
                 raise ValueError("لم يتم العثور على الحساب البنكي المصدر.")
-            if from_bank.current_balance < request.amount:
+            if has_insufficient_balance(from_bank.current_balance, request.amount):
                 raise ValueError("لا يحتوي الحساب البنكي المصدر على رصيد كافٍ.")
         if request.to_account_code == 1120:
             if request.to_bank_account_id is None:
@@ -65,7 +66,7 @@ class TransferService:
             ).with_for_update().first()
             if from_platform is None:
                 raise ValueError("لم يتم العثور على منصة التحويل المصدر.")
-            if from_platform.cash_balance < request.amount:
+            if has_insufficient_balance(from_platform.cash_balance, request.amount):
                 raise ValueError("لا يحتوي رصيد المنصة المصدر على مبلغ كافٍ.")
         if request.to_investment_platform_id is not None:
             if request.to_account_code != 1130:
@@ -90,7 +91,7 @@ class TransferService:
                 raise ValueError("تتطلب التحويلات البنكية المباشرة تطابق العملات.")
         if request.from_account_code != 1120 and from_platform is None:
             available = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.funds_transfer_service.user_id, JournalLine.account_id == from_account.id).scalar()
-            if request.amount > available:
+            if has_insufficient_balance(available, request.amount):
                 raise ValueError("لا يحتوي الحساب المصدر على رصيد كافٍ.")
 
         entry = self.funds_transfer_service.execute(
