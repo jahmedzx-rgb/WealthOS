@@ -14,14 +14,15 @@ AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ|بمبلغ|قيم�
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|USD|\$|⃁)", re.I)
 TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
-    r"[^\d\n]{0,60}?"
+    # Android notifications often put the verb and amount on separate lines.
+    r"[^\d]{0,80}?"
     r"(?:SAR|ر\.?س|USD|\$|⃁)\s*"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
     re.I,
 )
 TRANSACTION_AMOUNT_CURRENCY_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
-    r"[^\d\n]{0,60}?"
+    r"[^\d]{0,80}?"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*"
     r"(?:SAR|ر\.?س|USD|\$|⃁)",
     re.I,

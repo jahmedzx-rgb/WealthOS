@@ -102,7 +102,7 @@ def test_bsf_purchase_with_channel_phrase_uses_first_transaction_currency_amount
 def test_snb_pos_purchase_accepts_amount_before_currency_and_ignores_remaining_balance():
     parsed = parse_financial_message(
         "SNB-AlAhli",
-        "شراء-POS بـ21.00 SAR من AWOAD ALH إئتمانية **1170 (Mada Pay) في 15/12/26 14:35 الصرف المتبقي 840.32 SAR",
+        "شراء-POS\nبـ21.00 SAR\nمن AWOAD ALH\nإئتمانية **1170 (Mada Pay)\nفي 15/12/26 14:35\nالصرف المتبقي 840.32 SAR",
         datetime(2026, 12, 15, 14, 35, tzinfo=UTC),
     )
     assert parsed is not None
@@ -113,8 +113,8 @@ def test_snb_pos_purchase_accepts_amount_before_currency_and_ignores_remaining_b
 
 def test_amount_repair_falls_back_to_visible_sms_description():
     description = (
-        "SNB-AlAhli · شراء-POS بـ21.00 SAR من AWOAD ALH إئتمانية **1170 "
-        "(Mada Pay) في 15/12/26 14:35 الصرف المتبقي 840.32 SAR"
+        "SNB-AlAhli · شراء-POS\nبـ21.00 SAR\nمن AWOAD ALH\nإئتمانية **1170 "
+        "(Mada Pay)\nفي 15/12/26 14:35\nالصرف المتبقي 840.32 SAR"
     )
 
     assert amount_from_evidence("legacy malformed evidence", description) == Decimal("21.00")
