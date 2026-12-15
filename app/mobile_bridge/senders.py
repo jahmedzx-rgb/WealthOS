@@ -25,6 +25,7 @@ SENDER_GROUPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "abyantrade": ("Abyan Trade", "BROKER", ("Abyan Trade", "AbyanTrade")),
     "abyan": ("Abyan Capital", "ASSET_MANAGER", ("ABYAN", "Abyan")),
     "afaqcapital": ("Afaq Capital", "ALTERNATIVE_INVESTMENT", ("AfaqCapital", "Afaq Capital")),
+    "ejar": ("Ejar", "RENTAL_PLATFORM", ("EJAR", "Ejar", "إيجار")),
     "alkhabeer": ("Alkhabeer Capital", "BROKER", ("Alkhabeer", "Alkhabeer Capital")),
 }
 

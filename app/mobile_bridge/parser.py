@@ -10,8 +10,8 @@ from app.mobile_bridge.senders import sender_category
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
 OTP_PATTERN = re.compile(r"otp|verification code|one.?time password|رمز (?:التحقق|التأكيد|التفعيل|التنشيط|لمرة واحدة)", re.I)
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
-AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
-CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|USD|\$|⃁)", re.I)
+AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
+CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|ريال|USD|\$|⃁)", re.I)
 TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     # Android notifications often put the verb and amount on separate lines.
@@ -68,6 +68,11 @@ def classify(value: str) -> str:
         return "Deposit"
     if re.search(r"credit card.{0,20}(?:payment|bill|settlement)|سداد.{0,40}بطاقة|بطاقة.{0,40}سداد", text):
         return "Card payment"
+    # Ejar rent receipts say the paid rent is being transferred to the
+    # landlord's bank account. The underlying event is rental income; the
+    # transfer sentence only describes its settlement route.
+    if re.search(r"سداد المستأجر|دفعة إيجار", text):
+        return "Income"
     if re.search(r"transfer|تحويل|حوالة|حواله", text):
         return "Transfer"
     if re.search(r"trade|shares?|stocks?|broker|\b(?:buy|sell) order\b|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
@@ -82,7 +87,7 @@ def classify(value: str) -> str:
 def currency_from(value: str) -> str | None:
     if re.search(r"USD|\$", value, re.I):
         return "USD"
-    if re.search(r"SAR|ر\.?س|⃁", value, re.I):
+    if re.search(r"SAR|ر\.?س|ريال|⃁", value, re.I):
         return "SAR"
     return None
 
@@ -174,12 +179,12 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     clean_sender, clean_body = normalize(raw_sender), normalize(raw_body)
     if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
-    # Alternative-investment providers such as Afaq also send marketing
-    # messages that mention distributions or investments.  Keep only messages
-    # carrying an actual monetary amount so advertisements never become review
-    # operations, while real distribution notices remain importable.
+    # Alternative-investment and rental platforms also send marketing,
+    # contract, and renewal notices. Keep only messages carrying an actual
+    # monetary amount so administrative notices never become review operations,
+    # while real distributions and rent receipts remain importable.
     detected_amount = amount_from(clean_body)
-    if sender_category(sender) == "ALTERNATIVE_INVESTMENT" and detected_amount is None:
+    if sender_category(sender) in {"ALTERNATIVE_INVESTMENT", "RENTAL_PLATFORM"} and detected_amount is None:
         return None
     # The final Filled notification contains the executed quantity. Importing
     # an earlier partial notification as well would double-count the order.

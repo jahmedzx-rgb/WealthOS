@@ -12,7 +12,7 @@ import './MobileConnectionsPage.css'
 
 // Exact sender IDs observed in Google Messages. Friendly institution names are
 // metadata only and never replace these source identifiers.
-const DEFAULT_SENDERS=['SNB-AlAhli','SNB-Capital','ANB','anb','EmiratesNBD','D360 Bank','alinma','AlRajhiBank','SAB','BSF','NEO','AMEX','barq app','WADAIE','Abyan Trade','ABYAN','AfaqCapital','Alkhabeer','alinmaCPTL','ALRajhiCPTL','Jazira Bank','BankAlbilad','RiyadBank','STC Bank','Vision Bank']
+const DEFAULT_SENDERS=['SNB-AlAhli','SNB-Capital','ANB','anb','EmiratesNBD','D360 Bank','alinma','AlRajhiBank','SAB','BSF','NEO','AMEX','barq app','WADAIE','Abyan Trade','ABYAN','AfaqCapital','EJAR','Alkhabeer','alinmaCPTL','ALRajhiCPTL','Jazira Bank','BankAlbilad','RiyadBank','STC Bank','Vision Bank']
 
 export default function MobileConnectionsPage(){
   const{direction}=useLanguage()

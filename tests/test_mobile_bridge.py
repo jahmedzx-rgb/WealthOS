@@ -238,6 +238,36 @@ def test_afaq_cash_distribution_is_imported_but_marketing_is_not():
     assert marketing is None
 
 
+def test_ejar_rent_receipt_is_income_but_contract_notice_is_not():
+    received_at = datetime(2026, 10, 23, 10, 54, tzinfo=UTC)
+    receipt = parse_financial_message(
+        "EJAR",
+        (
+            "مرحبا أحمد: نفيدك بسداد المستأجر زياد آياد عبدالمعين حسوبه "
+            "مبلغ بقيمة 17,000.00 ريال للعقد رقم 10207353367 وجاري تحويله "
+            "إلى حسابك البنكي المرتبط بالعقد والمنتهي بـ 7001 خلال 5 أيام عمل."
+        ),
+        received_at,
+    )
+
+    assert receipt is not None
+    assert receipt.operation_type == "Income"
+    assert receipt.amount == Decimal("17000.00")
+    assert receipt.currency == "SAR"
+    assert receipt.description.startswith("EJAR · مرحبا أحمد")
+    assert "| RENTAL_PLATFORM |" in receipt.source_text
+
+    contract_notice = parse_financial_message(
+        "EJAR",
+        (
+            "عزيزنا أحمد نفيدك بتوثيق العقد رقم #10607508082 بنجاح، "
+            "وسيكون العقد نشطًا بتاريخ 2027-01-01."
+        ),
+        received_at,
+    )
+    assert contract_notice is None
+
+
 def test_list_devices_serializes_mobile_connection_without_ingestion_state():
     db = make_db()
     user = User(email="devices@example.com", full_name="Devices Test", is_active=True)

@@ -42,6 +42,7 @@ BUILT_IN_FINANCIAL_SENDERS = {
     "Abyan Trade",
     "ABYAN",
     "AfaqCapital",
+    "EJAR",
     "Alkhabeer",
     "SNB-Capital",
     "alinmaCPTL",
