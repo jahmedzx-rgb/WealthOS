@@ -46,6 +46,11 @@ BUILT_IN_FINANCIAL_SENDERS = {
     "SNB-Capital",
     "alinmaCPTL",
     "ALRajhiCPTL",
+    "Jazira Bank",
+    "BankAlbilad",
+    "RiyadBank",
+    "STC Bank",
+    "Vision Bank",
 }
 
 

@@ -300,6 +300,16 @@ def test_other_bank_and_broker_aliases_remain_separate():
     assert canonical_sender("ALRajhiCPTL") == "Al Rajhi Capital"
 
 
+def test_additional_bank_sender_aliases_are_recognized():
+    assert canonical_sender("Jazira Bank") == "Bank AlJazira"
+    assert canonical_sender("BankAlbilad") == "Bank Albilad"
+    assert canonical_sender("RiyadBank") == "Riyad Bank"
+    assert canonical_sender("STCBank") == "STC Bank"
+    assert canonical_sender("VisionBank") == "Vision Bank"
+    assert sender_is_allowed("Bank AlJazira", {"Jazira Bank"}) is True
+    assert sender_is_allowed("STCBank", {"STC Bank"}) is True
+
+
 def test_reparse_restores_only_november_messages_in_phone_timeline_order():
     db = make_db()
     user = User(email="reparse@example.com", full_name="Reparse Test", is_active=True)
