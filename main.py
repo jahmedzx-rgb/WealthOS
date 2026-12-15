@@ -19,6 +19,7 @@ from app.security.web_auth import SESSION_COOKIE, csrf_is_valid, get_session
 from app.accounting.services.period_lock import PeriodClosedError
 from app.core.models.user import User
 from app.database.engine import SessionLocal
+from app.core.balance_policy import historical_replay_allows_negative_balances
 
 
 def _configure_utf8_console() -> None:
@@ -184,7 +185,10 @@ def ready():
                     return JSONResponse(status_code=503, content={"status": "not_ready"})
     except Exception:
         return JSONResponse(status_code=503, content={"status": "not_ready"})
-    return {"status": "ready"}
+    return {
+        "status": "ready",
+        "historical_replay_negative_balances": historical_replay_allows_negative_balances(),
+    }
 
 
 @app.get("/")
