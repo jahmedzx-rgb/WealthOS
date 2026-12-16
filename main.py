@@ -72,79 +72,7 @@ async def closed_period_error(_request: Request, exc: PeriodClosedError):
     return JSONResponse(status_code=409, content={"detail": str(exc), "code": "ACCOUNTING_PERIOD_CLOSED"})
 
 
-@app.middleware("http")
-async def security_controls(request: Request, call_next):
-    request_app = request.scope.get("app")
-    app_state = getattr(request_app, "state", None)
-    desktop_origin = getattr(app_state, "desktop_origin", None)
-    capability = getattr(app_state, "launch_capability", None)
-    if desktop_origin and capability:
-        expected_host = desktop_origin.removeprefix("http://")
-        if request.client is None or request.client.host != "127.0.0.1":
-            return JSONResponse(status_code=403, content={"detail": "Loopback access only."})
-        if request.headers.get("host") != expected_host or any(
-            header in request.headers for header in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
-        ):
-            return JSONResponse(status_code=400, content={"detail": "Invalid local host."})
-        if request.url.path == "/health":
-            return await call_next(request)
-        if request.url.path == getattr(app_state, "bootstrap_path", ""):
-            response = RedirectResponse("/", status_code=303)
-            response.set_cookie("wealthos_launch", capability, httponly=True, samesite="strict", path="/")
-            return response
-        supplied = request.cookies.get("wealthos_launch", "")
-        if not hmac.compare_digest(supplied, capability):
-            return JSONResponse(status_code=401, content={"detail": "Missing local launch capability."})
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            if request.headers.get("origin") != desktop_origin or request.headers.get("sec-fetch-site") not in {"same-origin", "none"}:
-                return JSONResponse(status_code=403, content={"detail": "Invalid local request origin."})
-    public_account_paths = {
-        "/api/v1/account/setup-status",
-        "/api/v1/account/setup",
-        "/api/v1/account/unlock-status",
-        "/api/v1/account/unlock",
-        "/api/v1/account/recover",
-    }
-    public_web_paths = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/recover", "/api/v1/mobile/pairings/claim"}
-    mobile_device_paths = ("/api/v1/mobile/messages/", "/api/v1/mobile/device/")
-    if request.url.path.startswith("/api/v1/"):
-        if settings.WEB_MODE:
-            with SessionLocal() as db:
-                session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
-                is_mobile_device_request = request.url.path.startswith(mobile_device_paths)
-                if request.url.path not in public_web_paths and not is_mobile_device_request and session is None:
-                    return JSONResponse(status_code=401, content={"detail": {"key": "auth.required"}})
-                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in public_web_paths and not is_mobile_device_request:
-                    if session is None or not csrf_is_valid(request, session):
-                        return JSONResponse(status_code=403, content={"detail": {"key": "auth.csrf_invalid"}})
-        else:
-            with SessionLocal() as db:
-                user = db.query(User).filter(User.id == settings.LOCAL_USER_ID, User.is_active.is_(True)).first()
-                if request.url.path not in public_account_paths and (user is None or not user.setup_completed):
-                    return JSONResponse(status_code=423, content={"detail": "Local setup is required."})
-                if user is not None and user.setup_completed and user.password_hash:
-                    store = getattr(app_state, "unlock_sessions", {})
-                    app_state.unlock_sessions = store
-                    activity_probe = getattr(app_state, "user_activity_probe", None)
-                    genuine_activity = bool(activity_probe and activity_probe())
-                    unlocked = validate_session(
-                        store, request.cookies.get("wealthos_unlock", ""), user_id=user.id,
-                        installation_id=str(getattr(app_state, "installation_id", "test-installation")),
-                        principal_sid=str(getattr(app_state, "local_principal_sid", "test-principal")),
-                        security_version=user.security_state_version, inactivity_minutes=user.lock_timeout_minutes,
-                        user_activity=genuine_activity,
-                    )
-                    request.state.account_unlocked = unlocked
-                    if request.url.path not in public_account_paths and not unlocked:
-                        return JSONResponse(status_code=423, content={"detail": "Local unlock is required."})
-    content_length = request.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > 10 * 1024 * 1024:
-                return JSONResponse(status_code=413, content={"detail": "Request is too large."})
-        except ValueError:
-            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
-    response = await call_next(request)
+def _apply_security_headers(request: Request, response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -176,6 +104,82 @@ async def security_controls(request: Request, call_next):
         "frame-ancestors 'none'"
     )
     return response
+
+
+@app.middleware("http")
+async def security_controls(request: Request, call_next):
+    request_app = request.scope.get("app")
+    app_state = getattr(request_app, "state", None)
+    desktop_origin = getattr(app_state, "desktop_origin", None)
+    capability = getattr(app_state, "launch_capability", None)
+    if desktop_origin and capability:
+        expected_host = desktop_origin.removeprefix("http://")
+        if request.client is None or request.client.host != "127.0.0.1":
+            return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": "Loopback access only."}))
+        if request.headers.get("host") != expected_host or any(
+            header in request.headers for header in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
+        ):
+            return _apply_security_headers(request, JSONResponse(status_code=400, content={"detail": "Invalid local host."}))
+        if request.url.path == "/health":
+            return _apply_security_headers(request, await call_next(request))
+        if request.url.path == getattr(app_state, "bootstrap_path", ""):
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie("wealthos_launch", capability, httponly=True, samesite="strict", path="/")
+            return _apply_security_headers(request, response)
+        supplied = request.cookies.get("wealthos_launch", "")
+        if not hmac.compare_digest(supplied, capability):
+            return _apply_security_headers(request, JSONResponse(status_code=401, content={"detail": "Missing local launch capability."}))
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if request.headers.get("origin") != desktop_origin or request.headers.get("sec-fetch-site") not in {"same-origin", "none"}:
+                return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": "Invalid local request origin."}))
+    public_account_paths = {
+        "/api/v1/account/setup-status",
+        "/api/v1/account/setup",
+        "/api/v1/account/unlock-status",
+        "/api/v1/account/unlock",
+        "/api/v1/account/recover",
+    }
+    public_web_paths = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/recover", "/api/v1/mobile/pairings/claim"}
+    mobile_device_paths = ("/api/v1/mobile/messages/", "/api/v1/mobile/device/")
+    if request.url.path.startswith("/api/v1/"):
+        if settings.WEB_MODE:
+            with SessionLocal() as db:
+                session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
+                is_mobile_device_request = request.url.path.startswith(mobile_device_paths)
+                if request.url.path not in public_web_paths and not is_mobile_device_request and session is None:
+                    return _apply_security_headers(request, JSONResponse(status_code=401, content={"detail": {"key": "auth.required"}}))
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in public_web_paths and not is_mobile_device_request:
+                    if session is None or not csrf_is_valid(request, session):
+                        return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": {"key": "auth.csrf_invalid"}}))
+        else:
+            with SessionLocal() as db:
+                user = db.query(User).filter(User.id == settings.LOCAL_USER_ID, User.is_active.is_(True)).first()
+                if request.url.path not in public_account_paths and (user is None or not user.setup_completed):
+                    return _apply_security_headers(request, JSONResponse(status_code=423, content={"detail": "Local setup is required."}))
+                if user is not None and user.setup_completed and user.password_hash:
+                    store = getattr(app_state, "unlock_sessions", {})
+                    app_state.unlock_sessions = store
+                    activity_probe = getattr(app_state, "user_activity_probe", None)
+                    genuine_activity = bool(activity_probe and activity_probe())
+                    unlocked = validate_session(
+                        store, request.cookies.get("wealthos_unlock", ""), user_id=user.id,
+                        installation_id=str(getattr(app_state, "installation_id", "test-installation")),
+                        principal_sid=str(getattr(app_state, "local_principal_sid", "test-principal")),
+                        security_version=user.security_state_version, inactivity_minutes=user.lock_timeout_minutes,
+                        user_activity=genuine_activity,
+                    )
+                    request.state.account_unlocked = unlocked
+                    if request.url.path not in public_account_paths and not unlocked:
+                        return _apply_security_headers(request, JSONResponse(status_code=423, content={"detail": "Local unlock is required."}))
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 10 * 1024 * 1024:
+                return _apply_security_headers(request, JSONResponse(status_code=413, content={"detail": "Request is too large."}))
+        except ValueError:
+            return _apply_security_headers(request, JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."}))
+    response = await call_next(request)
+    return _apply_security_headers(request, response)
 
 app.include_router(api_router)
 

@@ -5,7 +5,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import Response
 
-from main import security_controls
+from main import _apply_security_headers, security_controls
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +61,17 @@ def test_sensitive_api_responses_are_never_cached_but_versioned_assets_are(monke
     assert api_response.headers["cache-control"] == "no-store"
     assert api_response.headers["referrer-policy"] == "no-referrer"
     assert asset_response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_rejected_api_responses_receive_the_same_privacy_headers(monkeypatch):
+    monkeypatch.setattr("main.settings.WEB_MODE", True)
+    request = Request({"type": "http", "method": "GET", "path": "/api/v1/account/me", "headers": []})
+    response = _apply_security_headers(request, Response(status_code=401))
+
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["strict-transport-security"] == "max-age=31536000"
+    assert response.headers["content-security-policy"]
 
 
 def test_frontend_bootstrap_assets_are_same_origin_and_allowed_by_csp():
