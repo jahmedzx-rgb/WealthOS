@@ -116,6 +116,55 @@ class CreditCardStatementCorrectionRequest(BaseModel):
     statement_cutoff_date: date
 
 
+class CreditCardCashAdvanceRequest(BaseModel):
+    credit_card_id: int = Field(..., gt=0)
+    bank_account_id: int = Field(..., gt=0)
+    amount: Decimal = Field(..., gt=0)
+    transaction_date: datetime
+    description: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/credit-card-cash-advance", status_code=201)
+def record_credit_card_cash_advance(request: CreditCardCashAdvanceRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    card = db.query(CreditCardAccount).filter(
+        CreditCardAccount.id == request.credit_card_id,
+        CreditCardAccount.user_id == user.id,
+        CreditCardAccount.is_active.is_(True),
+    ).with_for_update().first()
+    bank = db.query(BankAccount).filter(
+        BankAccount.id == request.bank_account_id,
+        BankAccount.user_id == user.id,
+    ).with_for_update().first()
+    if card is None:
+        raise HTTPException(status_code=404, detail="Credit card not found.")
+    if bank is None:
+        raise HTTPException(status_code=404, detail="Destination bank account not found.")
+    if card.currency_code != bank.currency_code:
+        raise HTTPException(status_code=422, detail="The card and bank account currencies must match.")
+    try:
+        validate_card_date(card, request.transaction_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if exceeds_credit_limit(card.current_balance, request.amount, card.credit_limit):
+        raise HTTPException(status_code=422, detail="The cash advance exceeds the available credit limit.")
+    bank_ledger = db.query(Account).filter(Account.code == 1120).one_or_none()
+    card_ledger = db.query(Account).filter(Account.code == 2110).one_or_none()
+    if bank_ledger is None or card_ledger is None:
+        raise HTTPException(status_code=422, detail="Bank or credit card ledger account is not configured.")
+    entry = JournalEntry(user_id=user.id, description=request.description.strip(), transaction_date=request.transaction_date, related_reference=f"credit-card-cash-advance:{card.id}:bank:{bank.id}")
+    db.add(entry)
+    db.flush()
+    db.add_all([
+        JournalLine(journal_entry_id=entry.id, account_id=bank_ledger.id, debit=request.amount, credit=0),
+        JournalLine(journal_entry_id=entry.id, account_id=card_ledger.id, debit=0, credit=request.amount),
+    ])
+    bank.current_balance += request.amount
+    card.current_balance += request.amount
+    db.commit()
+    db.refresh(entry)
+    return {"id": entry.id, "related_reference": entry.related_reference, "bank_balance": bank.current_balance, "credit_card_balance": card.current_balance}
+
+
 @router.post("/expense", status_code=201)
 def record_expense(request: ExpenseRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     try:

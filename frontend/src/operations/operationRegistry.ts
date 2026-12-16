@@ -89,6 +89,17 @@ export const operationRegistry: Record<
 
     status: 'active',
   },
+  'credit-card-cash-advance': {
+    id: 'credit-card-cash-advance',
+    title: 'Credit Card Deposit',
+    description: 'Move cash from a credit card into a bank account without recording income.',
+    icon: CreditCard,
+    route: '/operations/credit-card-cash-advance',
+    category: 'liabilities',
+    quickAction: false,
+    order: 10,
+    status: 'active',
+  },
 
   expense: {
     id: 'expense',

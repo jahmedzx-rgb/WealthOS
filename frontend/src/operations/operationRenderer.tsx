@@ -1,4 +1,5 @@
 import { lazy, type ReactNode } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
 
 const TradeOperation=lazy(()=>import('./TradeOperation'))
 const TransferOperation=lazy(()=>import('./TransferOperation'))
@@ -24,6 +25,15 @@ const PropertyValuationOperation=lazy(()=>import('./PropertyValuationOperation')
 const BankOpeningBalanceOperation=lazy(()=>import('./BankOpeningBalanceOperation'))
 const OpeningPropertyOperation=lazy(()=>import('./OpeningPropertyOperation'))
 const OpeningPortfolioOperation=lazy(()=>import('./OpeningPortfolioOperation'))
+const CreditCardCashAdvanceOperation=lazy(()=>import('./CreditCardCashAdvanceOperation'))
+
+function IncomeOperationRoute(){
+  const location=useLocation()
+  const imported=(location.state as {importedOperation?:{description?:string}}|null)?.importedOperation
+  return imported?.description&&/ايداع من بطاقة ائتمان|credit card (?:deposit|cash advance)/i.test(imported.description)
+    ? <Navigate to="/operations/credit-card-cash-advance" state={location.state} replace/>
+    : <IncomeOperation/>
+}
 
 type OperationRenderer = (
   operationId: string,
@@ -48,7 +58,7 @@ export const operationRenderer: OperationRenderer =
         return <TransferOperation />
 
       case 'income':
-        return <IncomeOperation />
+        return <IncomeOperationRoute />
 
       case 'add-cash':
         return <AddCashOperation />
@@ -67,6 +77,9 @@ export const operationRenderer: OperationRenderer =
 
       case 'card-payment':
         return <CardPaymentOperation />
+
+      case 'credit-card-cash-advance':
+        return <CreditCardCashAdvanceOperation />
 
       case 'buy-asset':
         return <BuyOtherAssetOperation />
