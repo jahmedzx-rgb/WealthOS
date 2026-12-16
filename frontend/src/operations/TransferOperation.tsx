@@ -1,5 +1,5 @@
 import DateInput from '../components/DateInput'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import OperationForm from './OperationForm'
@@ -9,6 +9,15 @@ import { postingReference, toLocalDateTime, useImportedOperationDraft } from '..
 import { getBankAccounts, type BankAccount } from '../services/accountingService'
 import { useLanguage } from '../context/LanguageContext'
 import { getFinancialPlatforms, type FinancialPlatform } from '../services/financialPlatformService'
+
+const normalizeDigits=(value:string)=>value.replace(/[٠-٩]/g,digit=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace(/[۰-۹]/g,digit=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+const accountLast4=(value:string)=>normalizeDigits(value).replace(/\D/g,'').slice(-4)
+const transferSuffixes=(value:string)=>{
+  const text=normalizeDigits(value)
+  const source=text.match(/(?:^|\s)(?:من|from)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
+  const destination=text.match(/(?:^|\s)(?:إلى|الى|ل|to)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
+  return{source,destination}
+}
 
 export default function TransferOperation() {
   const {t,language}=useLanguage()
@@ -32,7 +41,17 @@ export default function TransferOperation() {
     useState(imported.draft?.description||t('Funds transfer'))
 
   const [message, setMessage] = useState('')
+  const prefillApplied=useRef(false)
   useEffect(()=>{getBankAccounts().then(setBankAccounts).catch(()=>setBankAccounts([]));getFinancialPlatforms().then(setPlatforms).catch(()=>setPlatforms([]))},[])
+  useEffect(()=>{
+    if(prefillApplied.current||!bankAccounts.length||!imported.draft?.description)return
+    const suffixes=transferSuffixes(imported.draft.description)
+    const source=suffixes.source?bankAccounts.find(account=>accountLast4(account.account_identifier)===suffixes.source):null
+    const destination=suffixes.destination?bankAccounts.find(account=>accountLast4(account.account_identifier)===suffixes.destination):null
+    if(source){setFromAccountCode('1120');setFromBankAccountId(String(source.id))}
+    if(destination){setToAccountCode('1120');setToBankAccountId(String(destination.id))}
+    prefillApplied.current=true
+  },[bankAccounts,imported.draft?.description])
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
