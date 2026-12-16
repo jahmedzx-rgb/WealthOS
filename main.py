@@ -148,7 +148,19 @@ async def security_controls(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if request.url.path.startswith("/assets/"):
+        # Vite fingerprints production assets, so they are safe to retain and
+        # never become stale. API responses remain private and uncached below.
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        # Revalidate the application shell so each visit sees the latest deploy.
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    if settings.WEB_MODE:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["Content-Security-Policy"] = (
         "default-src 'none'; "
         "script-src 'self'; "

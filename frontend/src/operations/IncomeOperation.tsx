@@ -2,7 +2,7 @@ import { incomeLabel } from '../utils/incomeLabels'
 import DateInput from '../components/DateInput'
 
 import { AlertTriangle, Banknote, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, CheckCircle2, ChevronLeft, ChevronRight, House, Info, Landmark, Link2, Percent, Plus, ReceiptText, RotateCcw, Search, Shapes, Sparkles, WalletCards } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
@@ -113,7 +113,7 @@ type IncomeDraft = {
 
 export default function IncomeOperation() {
   const {t:translate,language}=useLanguage()
-  const t=(text:string)=>incomeLabel(text,language,translate)
+  const t=useCallback((text:string)=>incomeLabel(text,language,translate),[language,translate])
   const {formatMoney}=useCurrency()
   const imported=useImportedOperationDraft()
   const [searchParams]=useSearchParams()

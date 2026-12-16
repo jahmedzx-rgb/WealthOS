@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useCallback,useEffect,useState} from 'react'
 import {Link,useParams} from 'react-router-dom'
 import {ArrowLeft,ArrowRight,Check,CreditCard,Pencil,ReceiptText,Trash2,X} from 'lucide-react'
 import PageHeader from '../components/ui/PageHeader'
@@ -14,8 +14,8 @@ import './CreditCardPaymentHistoryPage.css'
 export default function CreditCardPaymentHistoryPage(){
   const {cardId}=useParams();const {formatMoney}=useCurrency();const {t,direction,language}=useLanguage()
   const [card,setCard]=useState<CreditCardAccount|null>(null);const [transactions,setTransactions]=useState<CreditCardTransactionHistoryItem[]>([]);const [paidSinceStatement,setPaidSinceStatement]=useState(0);const [error,setError]=useState('');const [editing,setEditing]=useState<number|null>(null);const [editDate,setEditDate]=useState('');const [saving,setSaving]=useState(false)
-  const load=()=>getCreditCardPaymentHistory(Number(cardId)).then(data=>{setCard(data.card);setTransactions(data.transactions);setPaidSinceStatement(data.paid_since_statement)}).catch(reason=>setError(reason instanceof Error?reason.message:'Unable to load payment history.'))
-  useEffect(()=>{void load()},[cardId])
+  const load=useCallback(()=>getCreditCardPaymentHistory(Number(cardId)).then(data=>{setCard(data.card);setTransactions(data.transactions);setPaidSinceStatement(data.paid_since_statement)}).catch(reason=>setError(reason instanceof Error?reason.message:'Unable to load payment history.')),[cardId])
+  useEffect(()=>{void load()},[load])
   async function saveDate(entryId:number){if(!editDate)return;setSaving(true);setError('');try{await updateCreditCardPaymentDate(Number(cardId),entryId,new Date(`${editDate}T12:00:00`).toISOString());await load();setEditing(null);setEditDate('')}catch(reason){setError(reason instanceof Error?reason.message:'Unable to update payment date.')}finally{setSaving(false)}}
   async function remove(entryId:number){if(!window.confirm(t('Delete this card payment? The balances of both cards will be reversed.')))return;setSaving(true);setError('');try{await deleteCreditCardPayment(Number(cardId),entryId);await load()}catch(reason){setError(reason instanceof Error?reason.message:'Unable to delete card payment.')}finally{setSaving(false)}}
   const BackIcon=direction==='rtl'?ArrowRight:ArrowLeft

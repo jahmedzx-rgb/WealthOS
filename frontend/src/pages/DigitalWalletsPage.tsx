@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Pencil, Plus, WalletCards, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import PageHeader from '../components/ui/PageHeader'
@@ -26,11 +26,11 @@ export default function DigitalWalletsPage({createMode=false}:{createMode?:boole
   const {formatMoney,currency}=useCurrency();const {t}=useLanguage()
   const [wallets,setWallets]=useState<BankAccount[]>([]);const[editing,setEditing]=useState<BankAccount|null|undefined>(undefined);const[message,setMessage]=useState('');const[saving,setSaving]=useState(false)
   const [form,setForm]=useState({provider:'Barq',customProvider:'',name:'',identifier:'',currency,openingBalance:'',date:localNow()})
-  const load=()=>getDigitalWallets().then(setWallets).catch(error=>setMessage(error instanceof Error?error.message:t('Unable to load digital wallets.')))
-  useEffect(()=>{void load()},[])
+  const load=useCallback(()=>getDigitalWallets().then(setWallets).catch(error=>setMessage(error instanceof Error?error.message:t('Unable to load digital wallets.'))),[t])
+  useEffect(()=>{void load()},[load])
   const total=useMemo(()=>wallets.reduce((sum,item)=>sum+Number(item.current_balance),0),[wallets])
-  const open=(wallet?:BankAccount)=>{setMessage('');setEditing(wallet??null);setForm(wallet?{provider:providers.includes(wallet.bank_name)?wallet.bank_name:'Other',customProvider:providers.includes(wallet.bank_name)?'':wallet.bank_name,name:wallet.account_name,identifier:wallet.account_identifier,currency:wallet.currency_code as typeof currency,openingBalance:'',date:localNow()}:{provider:'Barq',customProvider:'',name:'',identifier:'',currency,openingBalance:'',date:localNow()})}
-  useEffect(()=>{if(createMode)open()},[createMode])
+  const open=useCallback((wallet?:BankAccount)=>{setMessage('');setEditing(wallet??null);setForm(wallet?{provider:providers.includes(wallet.bank_name)?wallet.bank_name:'Other',customProvider:providers.includes(wallet.bank_name)?'':wallet.bank_name,name:wallet.account_name,identifier:wallet.account_identifier,currency:wallet.currency_code as typeof currency,openingBalance:'',date:localNow()}:{provider:'Barq',customProvider:'',name:'',identifier:'',currency,openingBalance:'',date:localNow()})},[currency])
+  useEffect(()=>{if(createMode)open()},[createMode,open])
   async function submit(event:FormEvent){event.preventDefault();const provider=form.provider==='Other'?form.customProvider.trim():form.provider;if(!provider||cleanLast4(form.identifier).length<4)return;setSaving(true);setMessage('');try{if(editing)await updateDigitalWallet(editing.id,{bank_name:provider,account_type:'DIGITAL_WALLET',account_name:form.name.trim()||provider,account_identifier:form.identifier,correction_reason:'Wallet details updated'});else await createDigitalWallet({bank_name:provider,account_type:'DIGITAL_WALLET',account_name:form.name.trim()||provider,account_identifier:form.identifier,currency_code:form.currency,opening_balance:Number(form.openingBalance||0),as_of_date:new Date(form.date).toISOString(),is_primary:false});setEditing(undefined);setMessage(t(editing?'Digital wallet updated successfully.':'Digital wallet added successfully.'));await load()}catch(error){setMessage(error instanceof Error?error.message:t('Unable to save the digital wallet.'))}finally{setSaving(false)}}
   return <section className="wallets-page"><PageHeader title={t('E-Wallets')} subtitle={t('Track wallet balances separately from bank accounts.')} icon={WalletCards} actions={<Link className="page-header__primary-action" to="/e-wallets/new"><Plus size={16}/>{t('Add E-Wallet')}</Link>}/>
     <div className="wallets-page__metrics"><article><span>{t('Wallet Balance')}</span><strong><FormattedMoney value={formatMoney(total)}/></strong><small>{t('Across all digital wallets')}</small></article><article><span>{t('Active Wallets')}</span><strong>{wallets.length}</strong><small>{t('Registered providers')}</small></article></div>

@@ -6,10 +6,12 @@ BOOTSTRAP = (ROOT / "frontend" / "src" / "components" / "BootstrapGate.tsx").rea
 ROUTER = (ROOT / "frontend" / "src" / "AppRouter.tsx").read_text(encoding="utf-8")
 
 
-def test_daily_refresh_finishes_before_authenticated_pages_mount():
+def test_daily_refresh_runs_automatically_without_blocking_authenticated_pages():
     assert "/account/daily-refresh" in BOOTSTRAP
-    authenticated_branch = BOOTSTRAP.split("if (response.ok)", 1)[1].split("else if", 1)[0]
-    assert authenticated_branch.index("await refreshForToday()") < authenticated_branch.index("setMode('ready')")
+    assert "if (!response.ok) throw new Error" in BOOTSTRAP
+    assert "refreshInBackground()" in BOOTSTRAP
+    assert "wealthos-data-refreshed" in BOOTSTRAP
+    assert "}, 500)" in BOOTSTRAP
 
 
 def test_obsolete_delayed_browser_sync_is_removed():

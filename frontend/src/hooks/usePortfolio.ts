@@ -82,6 +82,12 @@ export function usePortfolio(
     return () => { active = false }
   }, [portfolioId])
 
+  useEffect(() => {
+    const refreshAfterDailyUpdate = () => { void refresh(true) }
+    window.addEventListener('wealthos-data-refreshed', refreshAfterDailyUpdate)
+    return () => window.removeEventListener('wealthos-data-refreshed', refreshAfterDailyUpdate)
+  }, [refresh])
+
   return {
     data,
     loading,

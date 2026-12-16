@@ -11,10 +11,11 @@ async function refreshForToday() {
   const timeout = window.setTimeout(() => controller.abort(), 90_000)
   const csrf = document.cookie.split('; ').find(value => value.startsWith('__Host-wealthos-csrf='))?.split('=')[1]
   try {
-    await fetch(`${API}/account/daily-refresh`, {
+    const response = await fetch(`${API}/account/daily-refresh`, {
       method: 'POST', credentials: 'same-origin', signal: controller.signal,
       headers: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
     })
+    if (!response.ok) throw new Error(`Daily refresh failed with status ${response.status}`)
   } finally {
     window.clearTimeout(timeout)
   }
@@ -30,7 +31,7 @@ function refreshInBackground() {
       window.localStorage.setItem(dailyRefreshKey, today)
       window.dispatchEvent(new CustomEvent('wealthos-data-refreshed'))
     }).catch(() => undefined)
-  }, 8_000)
+  }, 500)
 }
 
 export default function BootstrapGate({ children }: { children: ReactNode }) {

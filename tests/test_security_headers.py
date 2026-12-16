@@ -42,7 +42,25 @@ def test_security_headers_allow_only_required_same_origin_application_resources(
     response = asyncio.run(security_controls(request, call_next))
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    assert response.headers["cross-origin-opener-policy"] == "same-origin"
     assert parse_policy(response.headers["content-security-policy"]) == EXPECTED_DIRECTIVES
+
+
+def test_sensitive_api_responses_are_never_cached_but_versioned_assets_are(monkeypatch):
+    async def call_next(_request):
+        return Response()
+
+    monkeypatch.setattr("main.settings.WEB_MODE", True)
+    api_request = Request({"type": "http", "method": "GET", "path": "/api/v1/auth/login", "headers": []})
+    asset_request = Request({"type": "http", "method": "GET", "path": "/assets/index-abc123.js", "headers": []})
+
+    api_response = asyncio.run(security_controls(api_request, call_next))
+    asset_response = asyncio.run(security_controls(asset_request, call_next))
+
+    assert api_response.headers["cache-control"] == "no-store"
+    assert api_response.headers["referrer-policy"] == "no-referrer"
+    assert asset_response.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 def test_frontend_bootstrap_assets_are_same_origin_and_allowed_by_csp():

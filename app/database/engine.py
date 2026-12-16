@@ -14,6 +14,11 @@ if settings.WEB_MODE and not settings.DATABASE_URL.startswith("postgresql"):
 engine_options = {"echo": settings.DEBUG}
 if settings.DATABASE_URL.startswith("sqlite"):
     engine_options["connect_args"] = {"check_same_thread": False}
+else:
+    # Hosted databases can close idle connections while the free web service
+    # sleeps. Validate and recycle pooled connections before serving a request.
+    engine_options["pool_pre_ping"] = True
+    engine_options["pool_recycle"] = 300
 
 engine = create_engine(settings.DATABASE_URL, **engine_options)
 

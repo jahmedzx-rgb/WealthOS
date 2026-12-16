@@ -22,9 +22,11 @@ export function useFinancialSummary(refreshOnFocus=false) {
     let active=true
     const load=()=>{void loadSummary(refreshOnFocus).then(value=>{if(active)setData(value)}).catch((reason: unknown)=>{if(active)setError(reason instanceof Error ? reason.message : 'Unable to load financial summary.')}).finally(()=>{if(active)setLoading(false)})}
     const refreshWhenVisible=()=>{if(document.visibilityState==='visible')void refresh()}
+    const refreshAfterDailyUpdate=()=>{cachedAt=0;void refresh()}
     load()
     if(refreshOnFocus){window.addEventListener('focus',refreshWhenVisible);document.addEventListener('visibilitychange',refreshWhenVisible)}
-    return()=>{active=false;window.removeEventListener('focus',refreshWhenVisible);document.removeEventListener('visibilitychange',refreshWhenVisible)}
+    window.addEventListener('wealthos-data-refreshed',refreshAfterDailyUpdate)
+    return()=>{active=false;window.removeEventListener('focus',refreshWhenVisible);document.removeEventListener('visibilitychange',refreshWhenVisible);window.removeEventListener('wealthos-data-refreshed',refreshAfterDailyUpdate)}
   },[refresh,refreshOnFocus])
   return { data, loading, error, refresh }
 }
