@@ -118,8 +118,10 @@ def _owner_aware_operation_type(
 
     Outbound transfers to third parties are expenses and inbound transfers
     from third parties are income. Transfers between the user's own accounts
-    remain internal. If the relevant identifier is missing, keep the parser's
-    neutral Transfer result so the review queue asks instead of guessing.
+    remain internal. For inbound transfers, a missing source identifier is
+    treated as external income: banks often include only the sender name, and
+    the user's own accounts are still protected by institution markers and
+    any durable source suffix that is present.
     """
     text = normalize(body)
     if operation_type != "Transfer":
@@ -144,8 +146,6 @@ def _owner_aware_operation_type(
         ):
             return "Income"
         source = _source_account_suffix(text)
-        if source is None:
-            return operation_type
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
 
