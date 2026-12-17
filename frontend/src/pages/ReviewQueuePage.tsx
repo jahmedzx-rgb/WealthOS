@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, ChevronsLeft, ChevronsRight, FileSpreadsheet, TriangleAlert, EyeOff, Trash2, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import PageNavigation from '../components/ui/PageNavigation'
 import { useLanguage } from '../context/LanguageContext'
-import { deleteImportBatch, getPendingReviewPage, updateImportedOperation, type PendingReviewBatch, type PendingReviewItem, type PendingReviewPage } from '../services/importReviewService'
+import { deleteImportBatch, getPendingReviewPage, reclassifyPendingOutgoingTransfers, updateImportedOperation, type PendingReviewBatch, type PendingReviewItem, type PendingReviewPage } from '../services/importReviewService'
 import { formatDisplayInteger, formatDisplayNumber } from '../utils/localeFormat'
 import { formatDateTime } from '../utils/dateFormat'
 import './ReviewQueuePage.css'
@@ -39,7 +39,8 @@ export default function ReviewQueuePage(){
   const[error,setError]=useState('')
   const[deleting,setDeleting]=useState<PendingReviewBatch|null>(null)
   const[deleteBusy,setDeleteBusy]=useState(false)
-  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{const next=await getPendingReviewPage(targetPage,PAGE_SIZE);setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[t])
+  const classificationApplied=useRef(false)
+  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{if(!classificationApplied.current){try{await reclassifyPendingOutgoingTransfers();classificationApplied.current=true}catch{/* Keep the queue usable and retry on the next load. */}}const next=await getPendingReviewPage(targetPage,PAGE_SIZE);setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[t])
   useEffect(()=>{void load(page)},[load,page])
   async function ignore(item:PendingReviewItem){await updateImportedOperation(item.id,'IGNORED');await load(page)}
   async function removeDocument(){if(!deleting)return;setDeleteBusy(true);setError('');try{await deleteImportBatch(deleting.id);setDeleting(null);setPage(1);await load(1)}catch(reason){setError(t(reason instanceof Error?reason.message:'The document could not be deleted.'));setDeleting(null)}finally{setDeleteBusy(false)}}
