@@ -30,7 +30,7 @@ jobs:
       COOKIE_SECURE: "true"
       WEB_MAX_USERS: "3"
       APP_VERSION: ci-test
-      MIGRATION_HEAD: f0a64b8d3e72
+      MIGRATION_HEAD: a4f92c7d1e80
       TRUSTED_HOSTS: wealthos-web-beta.onrender.com,127.0.0.1,localhost,testserver
       PORT: "10000"
     steps:
