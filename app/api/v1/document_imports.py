@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
 import math
 import re
@@ -201,7 +201,18 @@ def pending_operations_page(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Return one lightweight review page without reparsing or loading every message."""
+    """Return one lightweight review page with current ownership classification."""
+    # Import lazily to avoid the mobile bridge/document import module cycle.
+    # Classification is deliberately enforced by the read endpoint so old
+    # drafts cannot remain stale when a browser-side refresh request fails.
+    from app.api.v1.mobile_bridge import reclassify_pending_outgoing_transfers
+
+    reclassify_pending_outgoing_transfers(
+        db=db,
+        user=user,
+        since=date(2026, 11, 1),
+        limit=5000,
+    )
     pending = (
         db.query(ImportedOperation)
         .join(ImportBatch)
