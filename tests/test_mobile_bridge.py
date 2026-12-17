@@ -95,7 +95,7 @@ def test_transfer_classification_uses_owned_source_and_destination_accounts():
     assert _owner_aware_operation_type("Transfer", named_colleague, owned) == "Income"
     assert _owner_aware_operation_type("Transfer", wadaie_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", anb_third_party, owned) == "Income"
-    assert _owner_aware_operation_type("Transfer", anb_third_party, owned | {"9700"}) == "Income"
+    assert _owner_aware_operation_type("Transfer", anb_third_party, owned | {"9700"}) == "Transfer"
     assert _owner_aware_operation_type("Transfer", broker_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", broker_funding, owned) == "Transfer"
     assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
@@ -228,10 +228,11 @@ def test_reclassification_accepts_two_digit_historical_year():
     assert db.get(ImportedOperation, operation.id).operation_type == "Income"
 
 
-def test_business_counterparty_is_income_even_when_iban_is_missing():
+def test_counterparty_name_does_not_override_source_account_ownership():
     body = "Incoming Transfer Approved To:0015 Amount:SAR 507.69 Sender:شركة مواسم الهجرة المحدودة"
 
     assert _owner_aware_operation_type("Transfer", body, {"9700"}) == "Income"
+    assert _owner_aware_operation_type("Transfer", f"{body} IBAN:9700", {"9700"}) == "Transfer"
 
 
 def test_reclassification_does_not_skip_unknown_legacy_date_envelope():

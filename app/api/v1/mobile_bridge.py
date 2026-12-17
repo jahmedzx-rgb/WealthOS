@@ -65,12 +65,6 @@ OWNED_ASSET_TRANSFER_PATTERN = re.compile(
     r"ودائع|أبيان|ابيان|آفاق|افاق|الخبير|دينار|الأهلي كابيتال|الإنماء للاستثمار|الراجحي المالية",
     re.I,
 )
-EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN = re.compile(
-    r"(?:\bsender\b|مرسل|من)\s*:?.{0,80}?(?:شركة|مؤسسة|company|\bco\b|llc|ltd|inc\.?)(?=\s|:|\b)",
-    re.I,
-)
-
-
 def _account_last4(value: str | None) -> str | None:
     digits = re.sub(r"\D", "", normalize(value or ""))
     return digits[-4:] if len(digits) >= 4 else None
@@ -136,15 +130,9 @@ def _owner_aware_operation_type(
     if INCOMING_TRANSFER_PATTERN.search(text) is not None:
         if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
-        # The SMS sender is always the bank or wallet. A named commercial
-        # counterparty inside the message body is external. Classify it before
-        # looking for an account suffix because some banks omit or obfuscate
-        # the IBAN while the counterparty name remains authoritative.
-        if EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN.search(text) is not None or (
-            "sender:" in text.lower()
-            and any(marker in text.lower() for marker in ("شركة", "مؤسسة", "company", " co ", "llc", "ltd"))
-        ):
-            return "Income"
+        # Account ownership is authoritative; the counterparty's name is not.
+        # An inbound message is an internal transfer only when its source
+        # account is one of the user's registered accounts.
         source = _source_account_suffix(text)
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
