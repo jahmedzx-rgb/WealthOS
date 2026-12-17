@@ -65,7 +65,7 @@ OWNED_ASSET_TRANSFER_PATTERN = re.compile(
     r"ودائع|أبيان|ابيان|آفاق|افاق|الخبير|دينار|الأهلي كابيتال|الإنماء للاستثمار|الراجحي المالية",
     re.I,
 )
-EXPLICIT_BUSINESS_SENDER_PATTERN = re.compile(
+EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN = re.compile(
     r"(?:\bsender\b|مرسل|من)\s*:?.{0,80}?(?:شركة|مؤسسة|company|\bco\b|llc|ltd|inc\.?)(?=\s|:|\b)",
     re.I,
 )
@@ -135,10 +135,10 @@ def _owner_aware_operation_type(
         source = _source_account_suffix(text)
         if source is None or OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
-        # A named commercial sender is external even if its last four digits
-        # collide with one of the user's accounts. The sender identity is
-        # stronger evidence than a four-digit suffix.
-        if EXPLICIT_BUSINESS_SENDER_PATTERN.search(text) is not None:
+        # The SMS sender is always the bank or wallet. A named commercial
+        # counterparty inside the message body is external even if its last
+        # four digits collide with one of the user's accounts.
+        if EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN.search(text) is not None:
             return "Income"
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
@@ -521,11 +521,36 @@ def reclassify_pending_outgoing_transfers(
             ImportBatch.user_id == user.id,
             ImportedOperation.status == "PENDING",
             ImportedOperation.operation_type == "Transfer",
-            ImportedOperation.transaction_date >= since.isoformat(),
         ))
-    if until is not None:
-        query = query.filter(ImportedOperation.transaction_date < (until + timedelta(days=1)).isoformat())
-    rows = query.order_by(ImportedOperation.id).limit(limit).all()
+    # Imported dates can be ISO or day-first depending on the historical
+    # source. Comparing them as database strings silently skips values such as
+    # 14/12/2026, so normalize each candidate before applying the date window.
+    def operation_day(value: str | None) -> date | None:
+        if not value:
+            return None
+        raw = value.strip()
+        for parser in (
+            lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")).date(),
+            lambda item: datetime.strptime(item[:10], "%d/%m/%Y").date(),
+            lambda item: datetime.strptime(item[:10], "%d-%m-%Y").date(),
+        ):
+            try:
+                return parser(raw)
+            except ValueError:
+                continue
+        return None
+
+    candidates = query.order_by(ImportedOperation.id).all()
+    rows = []
+    for operation in candidates:
+        transaction_day = operation_day(operation.transaction_date)
+        if transaction_day is None or transaction_day < since:
+            continue
+        if until is not None and transaction_day > until:
+            continue
+        rows.append(operation)
+        if len(rows) >= limit:
+            break
     owned_suffixes = _owned_account_suffixes(db, user.id)
     changed_ids = []
     for operation in rows:
