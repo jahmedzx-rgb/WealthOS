@@ -23,6 +23,38 @@ import { postingReference, toLocalDateTime, useImportedOperationDraft } from '..
 import { useLanguage } from '../context/LanguageContext'
 import { formatDisplayNumber, formatDisplayPercent } from '../utils/localeFormat'
 import { useFinancialSummary } from '../hooks/useFinancialSummary'
+import type { SecurityLookup } from '../services/securityService'
+
+function matchImportedSecurity(text: string, securities: SecurityLookup[]) {
+  const explicitSymbol = (
+    text.match(/\bsymbol\s*[:=]\s*([A-Z0-9.^_-]+)/i)?.[1]
+    ?? text.match(/\b(?:buy|sell)\s+order\s+for\s+([A-Z0-9.^_-]+)/i)?.[1]
+  )?.toUpperCase()
+
+  if (explicitSymbol) {
+    const exact = securities.find(item =>
+      [item.symbol, item.market_symbol]
+        .filter((value): value is string => Boolean(value))
+        .some(value => value.toUpperCase() === explicitSymbol),
+    )
+    if (exact) return exact
+  }
+
+  const lowerText = text.toLowerCase()
+  const byName = securities.find(item =>
+    [item.name, item.name_en, item.name_ar]
+      .filter((value): value is string => typeof value === 'string' && value.length >= 4)
+      .some(value => lowerText.includes(value.toLowerCase())),
+  )
+  if (byName) return byName
+
+  return securities.find(item => {
+    const symbol = item.symbol.trim().toUpperCase()
+    if (symbol.length < 2) return false
+    const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(?:^|[^A-Z0-9])${escaped}(?:$|[^A-Z0-9])`).test(text)
+  })
+}
 
 export default function TradeOperation() {
   const { t, language } = useLanguage()
@@ -157,7 +189,7 @@ export default function TradeOperation() {
     const priceMatch=text.match(/(?:price|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)/i)??text.match(/@\s*(\d+(?:\.\d+)?)/)
     if(quantityMatch)setQuantity(quantityMatch[1])
     if(priceMatch)setPrice(priceMatch[1])
-    const security=securities.find(item=>text.toLowerCase().includes(item.symbol.toLowerCase())||text.toLowerCase().includes(item.name.toLowerCase()))
+    const security=matchImportedSecurity(text,securities)
     if(security)setSecurityId(String(security.id))
   },[imported.draft,securities])
 
