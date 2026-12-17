@@ -65,6 +65,10 @@ OWNED_ASSET_TRANSFER_PATTERN = re.compile(
     r"ودائع|أبيان|ابيان|آفاق|افاق|الخبير|دينار|الأهلي كابيتال|الإنماء للاستثمار|الراجحي المالية",
     re.I,
 )
+EXPLICIT_BUSINESS_SENDER_PATTERN = re.compile(
+    r"(?:\bsender\b|مرسل|من)\s*:?.{0,80}?(?:شركة|مؤسسة|company|\bco\b|llc|ltd|inc\.?)(?=\s|:|\b)",
+    re.I,
+)
 
 
 def _account_last4(value: str | None) -> str | None:
@@ -131,6 +135,11 @@ def _owner_aware_operation_type(
         source = _source_account_suffix(text)
         if source is None or OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
+        # A named commercial sender is external even if its last four digits
+        # collide with one of the user's accounts. The sender identity is
+        # stronger evidence than a four-digit suffix.
+        if EXPLICIT_BUSINESS_SENDER_PATTERN.search(text) is not None:
+            return "Income"
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
 

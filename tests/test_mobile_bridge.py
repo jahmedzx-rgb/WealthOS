@@ -93,6 +93,7 @@ def test_transfer_classification_uses_owned_source_and_destination_accounts():
     assert _owner_aware_operation_type("Transfer", unknown_source, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", wadaie_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", anb_third_party, owned) == "Income"
+    assert _owner_aware_operation_type("Transfer", anb_third_party, owned | {"9700"}) == "Income"
     assert _owner_aware_operation_type("Transfer", broker_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", broker_funding, owned) == "Transfer"
     assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
