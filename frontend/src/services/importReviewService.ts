@@ -5,9 +5,10 @@ export type SavedImportBatch = { id:number; filename:string; file_size:number; f
 export type PendingReviewItem = SavedImportOperation&{filename:string;batch_id:number}
 export type PendingReviewBatch = {id:number;filename:string;pending_count:number}
 export type PendingReviewPage = {items:PendingReviewItem[];batches:PendingReviewBatch[];page:number;page_size:number;pages:number;total:number;fields_detected:number;reminders_due:number}
+export type PendingReviewFilters = {operationType?:string;dateFrom?:string;dateTo?:string;amountMin?:string;amountMax?:string;amountState?:'present'|'missing';verification?:'complete'|'review';message?:string;reference?:string}
 
 export function getPendingImportBatches(){return apiGet<SavedImportBatch[]>('/imports/batches/pending')}
-export function getPendingReviewPage(page=1,pageSize=50){return apiGet<PendingReviewPage>(`/imports/operations/pending-page?page=${page}&page_size=${pageSize}`)}
+export function getPendingReviewPage(page=1,pageSize=50,filters:PendingReviewFilters={}){const params=new URLSearchParams({page:String(page),page_size:String(pageSize)});const entries:Record<string,string|undefined>={operation_type:filters.operationType,date_from:filters.dateFrom,date_to:filters.dateTo,amount_min:filters.amountMin,amount_max:filters.amountMax,amount_state:filters.amountState,verification:filters.verification,message:filters.message?.trim(),reference:filters.reference?.trim()};Object.entries(entries).forEach(([key,value])=>{if(value)params.set(key,value)});return apiGet<PendingReviewPage>(`/imports/operations/pending-page?${params.toString()}`)}
 export function getPendingReviewSummary(){return getPendingReviewPage(1,10)}
 export function reclassifyPendingTransfers(){return apiPost<{checked:number;reclassified:number;reclassified_ids:number[]}>('/mobile/messages/reclassify-transfers?since=2026-11-01&limit=5000',{})}
 export function getImportBatches(){return apiGet<SavedImportBatch[]>('/imports/batches')}

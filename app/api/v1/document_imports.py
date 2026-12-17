@@ -4,7 +4,7 @@ import math
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database.engine import get_db
@@ -198,6 +198,15 @@ def pending_batches(db: Session = Depends(get_db), user: User = Depends(current_
 def pending_operations_page(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=10, le=100),
+    operation_type: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    amount_min: float | None = None,
+    amount_max: float | None = None,
+    amount_state: str | None = None,
+    verification: str | None = None,
+    message: str | None = None,
+    reference: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
@@ -222,6 +231,42 @@ def pending_operations_page(
             ImportedOperation.status == "PENDING",
         )
     )
+    if operation_type:
+        pending = pending.filter(ImportedOperation.operation_type == operation_type)
+    if date_from:
+        pending = pending.filter(ImportedOperation.transaction_date >= date_from.isoformat())
+    if date_to:
+        # Dates are stored as ISO strings, so this includes the whole selected day.
+        pending = pending.filter(ImportedOperation.transaction_date < f"{date_to.isoformat()}\uffff")
+    if amount_min is not None:
+        pending = pending.filter(ImportedOperation.amount >= amount_min)
+    if amount_max is not None:
+        pending = pending.filter(ImportedOperation.amount <= amount_max)
+    if amount_state == "present":
+        pending = pending.filter(ImportedOperation.amount.is_not(None))
+    elif amount_state == "missing":
+        pending = pending.filter(ImportedOperation.amount.is_(None))
+    complete_evidence = and_(
+        ImportedOperation.amount.is_not(None),
+        ImportedOperation.transaction_date.is_not(None),
+        ImportedOperation.operation_type != "Unclassified",
+    )
+    if verification == "complete":
+        pending = pending.filter(complete_evidence)
+    elif verification == "review":
+        pending = pending.filter(or_(
+            ImportedOperation.amount.is_(None),
+            ImportedOperation.transaction_date.is_(None),
+            ImportedOperation.operation_type == "Unclassified",
+        ))
+    if message and message.strip():
+        pending = pending.filter(ImportedOperation.description.ilike(f"%{message.strip()}%"))
+    if reference and reference.strip():
+        reference_digits = re.sub(r"\D", "", reference)
+        if reference_digits:
+            pending = pending.filter(ImportedOperation.id == int(reference_digits))
+        else:
+            pending = pending.filter(ImportedOperation.id < 0)
     total = pending.count()
     pages = max(1, math.ceil(total / page_size))
     current_page = min(page, pages)
@@ -249,11 +294,7 @@ def pending_operations_page(
         .group_by(ImportedOperation.batch_id)
         .all()
     )
-    fields_detected = pending.filter(
-        ImportedOperation.amount.is_not(None),
-        ImportedOperation.transaction_date.is_not(None),
-        ImportedOperation.operation_type != "Unclassified",
-    ).count()
+    fields_detected = pending.filter(complete_evidence).count()
     return {
         "items": [
             {**serialize_operation(item), "filename": item.batch.filename, "batch_id": item.batch_id}

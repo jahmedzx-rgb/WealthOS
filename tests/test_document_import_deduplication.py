@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -111,6 +112,37 @@ def test_pending_operations_page_returns_only_requested_rows_and_totals():
     assert result["items"][0]["description"] == "Message 2"
     assert result["fields_detected"] == 12
     assert result["batches"] == [{"id": batch.id, "filename": "phone.xml", "pending_count": 12}]
+
+
+def test_pending_operations_page_filters_the_entire_queue_before_pagination():
+    db = make_db()
+    user = User(email="filtered-review@example.com", full_name="Filtered Review Test")
+    db.add(user)
+    db.commit()
+    batch = ImportBatch(user_id=user.id, filename="phone.xml", file_size=100, file_type="application/xml")
+    batch.operations = [
+        ImportedOperation(operation_type="Income", description="External salary", amount=Decimal("500"), transaction_date="2026-11-04T10:00", confidence=90, source_text="External salary", status="PENDING"),
+        ImportedOperation(operation_type="Income", description="Older income", amount=Decimal("200"), transaction_date="2026-11-01T10:00", confidence=90, source_text="Older income", status="PENDING"),
+        ImportedOperation(operation_type="Expense", description="Store purchase", amount=Decimal("25"), transaction_date="2026-11-04T11:00", confidence=90, source_text="Store purchase", status="PENDING"),
+    ]
+    db.add(batch)
+    db.commit()
+
+    result = pending_operations_page(
+        page=1,
+        page_size=10,
+        operation_type="Income",
+        date_from=date(2026, 11, 3),
+        date_to=date(2026, 11, 4),
+        amount_min=400,
+        verification="complete",
+        db=db,
+        user=user,
+    )
+
+    assert result["total"] == 1
+    assert [item["description"] for item in result["items"]] == ["External salary"]
+    assert result["pages"] == 1
 
 
 def test_reimport_refreshes_repeated_identical_sms_one_at_a_time():
