@@ -138,7 +138,10 @@ def _owner_aware_operation_type(
         # The SMS sender is always the bank or wallet. A named commercial
         # counterparty inside the message body is external even if its last
         # four digits collide with one of the user's accounts.
-        if EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN.search(text) is not None:
+        if EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN.search(text) is not None or (
+            "sender:" in text.lower()
+            and any(marker in text.lower() for marker in ("شركة", "مؤسسة", "company", " co ", "llc", "ltd"))
+        ):
             return "Income"
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
@@ -546,9 +549,12 @@ def reclassify_pending_outgoing_transfers(
     rows = []
     for operation in candidates:
         transaction_day = operation_day(operation.transaction_date)
-        if transaction_day is None or transaction_day < since:
+        # Legacy phone imports used several date envelopes. An unparseable
+        # date must not prevent a pending transfer from receiving the current
+        # ownership rules; the operation remains a draft for human review.
+        if transaction_day is not None and transaction_day < since:
             continue
-        if until is not None and transaction_day > until:
+        if until is not None and transaction_day is not None and transaction_day > until:
             continue
         rows.append(operation)
         if len(rows) >= limit:

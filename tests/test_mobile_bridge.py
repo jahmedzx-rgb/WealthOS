@@ -226,6 +226,26 @@ def test_reclassification_accepts_two_digit_historical_year():
     assert db.get(ImportedOperation, operation.id).operation_type == "Income"
 
 
+def test_reclassification_does_not_skip_unknown_legacy_date_envelope():
+    db = make_db()
+    user = User(email="unknown-date@example.com", full_name="Unknown Date", is_active=True)
+    db.add(user); db.flush()
+    batch = ImportBatch(user_id=user.id, filename="unknown-date.sms.xml", file_size=10, file_type="application/xml")
+    db.add(batch); db.flush()
+    body = "Incoming Transfer Approved To:0015 Amount:SAR 507.69 Sender:شركة مواسم الهجرة المحدودة IBAN:9700 Bank:SAUDI NATIONAL BANK"
+    operation = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"anb · {body}",
+        amount=Decimal("507.69"), currency="SAR", transaction_date="legacy-date-envelope",
+        confidence=84, source_text=body, status="PENDING",
+    )
+    db.add(operation); db.commit()
+
+    result = reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
+
+    assert result["reclassified"] == 1
+    assert db.get(ImportedOperation, operation.id).operation_type == "Income"
+
+
 def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance():
     first = parse_financial_message(
         "BSF",
