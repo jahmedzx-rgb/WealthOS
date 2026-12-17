@@ -114,6 +114,7 @@ export function activityDetail(activity:ActivityLike & {return_status?:'ACCRUED'
   else if(reference?.startsWith('credit-card-adjustment:'))label='Credit Card Balance Adjustment'
   else if(reference?.startsWith('credit-card:'))label='Credit Card'
   else if(reference?.startsWith('bank-account:'))label='Bank Account'
+  else if(reference?.includes('·trade-correction:'))label='Brokerage Fee'
   else if(reference?.startsWith('security:')||(reference?.startsWith('portfolio:')&&reference.includes(':security:')))label='Investment Trade'
   else if(reference?.startsWith('accounting-reclassification:'))label='Accounting Reclassification'
   if(language!=='ar')return label
@@ -121,6 +122,6 @@ export function activityDetail(activity:ActivityLike & {return_status?:'ACCRUED'
   if(label==='Bank Account Created')return'تم إنشاء قناة بنكية'
   if(label==='Credit Card Created')return'تم إنشاء قناة ائتمانية'
   if(label==='Deposit Channel Created')return'تم إنشاء قناة ادخارية'
-  const arabic:Record<string,string>={'Posted Operation':'عملية مُرحّلة','Cashback Income':'دخل الاسترداد النقدي','Portfolio Funding':'تمويل المحفظة','Portfolio Withdrawal':'سحب من المحفظة','Property Sale':'بيع عقار','Property Valuation Adjustment':'تعديل تقييم عقار','Property':'عقار','Deposit Closure':'إغلاق وديعة','Deposit Interest Credited':'عائد مضاف إلى رصيد الوديعة','Deposit Income Realized':'دخل وديعة محقق','Deposit Principal Return':'استرداد أصل وديعة','Deposit Income':'دخل من وديعة','Deposit Balance Adjustment':'تسوية رصيد وديعة','Deposit Withdrawal':'سحب من رصيد وديعة','Deposit':'وديعة','Credit Card Payment':'سداد بطاقة ائتمانية','Card-to-Card Transfer':'تحويل بين البطاقات','Credit Card Balance Adjustment':'تسوية رصيد بطاقة ائتمانية','Credit Card':'بطاقة ائتمانية','Bank Account':'حساب بنكي','Investment Trade':'عملية استثمارية','Opening Balance':'رصيد افتتاحي','Accounting Reclassification':'إعادة تصنيف محاسبي'}
+  const arabic:Record<string,string>={'Posted Operation':'عملية مُرحّلة','Cashback Income':'دخل الاسترداد النقدي','Portfolio Funding':'تمويل المحفظة','Portfolio Withdrawal':'سحب من المحفظة','Property Sale':'بيع عقار','Property Valuation Adjustment':'تعديل تقييم عقار','Property':'عقار','Deposit Closure':'إغلاق وديعة','Deposit Interest Credited':'عائد مضاف إلى رصيد الوديعة','Deposit Income Realized':'دخل وديعة محقق','Deposit Principal Return':'استرداد أصل وديعة','Deposit Income':'دخل من وديعة','Deposit Balance Adjustment':'تسوية رصيد وديعة','Deposit Withdrawal':'سحب من رصيد وديعة','Deposit':'وديعة','Credit Card Payment':'سداد بطاقة ائتمانية','Card-to-Card Transfer':'تحويل بين البطاقات','Credit Card Balance Adjustment':'تسوية رصيد بطاقة ائتمانية','Credit Card':'بطاقة ائتمانية','Bank Account':'حساب بنكي','Brokerage Fee':'عمولة وساطة','Investment Trade':'عملية استثمارية','Opening Balance':'رصيد افتتاحي','Accounting Reclassification':'إعادة تصنيف محاسبي'}
   return arabic[label]??label
 }
