@@ -63,6 +63,7 @@ DESTINATION_ACCOUNT_PATTERNS = (
 )
 SOURCE_ACCOUNT_PATTERNS = (
     re.compile(r"(?:من|from)\s*:?\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(r"(?:المصدر|حساب\s+المصدر|source(?:\s+account)?)\s*:?\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(
         r"(?:من|from)\s*:?\s*(?:الحساب|account)?\s*(?:المنتهي\s*(?:بـ|ب)?|ending\s+(?:in|with))?"
         r"\s*[*xX•·\s]*([0-9]{4})\b",
@@ -141,6 +142,15 @@ def _owner_aware_operation_type(
         if destination is None:
             return operation_type
         return "Transfer" if destination in owned_account_suffixes else "Expense"
+    # Do not depend on a bank's wording for inbound funds. If a message that
+    # represents income/transfer exposes a source account, ownership alone is
+    # authoritative even when the bank changes "deposit", "credit", or
+    # "received" phrasing.
+    if operation_type == "Transfer" and OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
+        return "Transfer"
+    source = _source_account_suffix(text)
+    if source is not None:
+        return "Transfer" if source in owned_account_suffixes else "Income"
     is_incoming = (
         INCOMING_TRANSFER_PATTERN.search(text) is not None
         or INCOMING_FUNDS_PATTERN.search(text) is not None
@@ -151,8 +161,7 @@ def _owner_aware_operation_type(
         # Account ownership is authoritative; the counterparty's name is not.
         # An inbound message is an internal transfer only when its source
         # account is one of the user's registered accounts.
-        source = _source_account_suffix(text)
-        return "Transfer" if source in owned_account_suffixes else "Income"
+        return "Income"
     return operation_type
 
 # Trusted financial senders that must remain available for the private bridge

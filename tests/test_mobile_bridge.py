@@ -257,6 +257,9 @@ def test_all_incoming_funds_formats_use_source_account_ownership():
         ("Income", "Funds received Amount: SAR 500 from account 9700", "Income"),
         ("Transfer", "حوالة واردة بمبلغ 500 SAR من 2305", "Transfer"),
         ("Transfer", "حوالة واردة بمبلغ 500 SAR من 9700", "Income"),
+        # Unknown bank wording still follows the source account, not keywords.
+        ("Income", "تمت إضافة 500 ريال بنجاح — المصدر حساب 2305", "Transfer"),
+        ("Income", "Balance increased SAR 500 from account 9700", "Income"),
     )
     for operation_type, body, expected in cases:
         assert _owner_aware_operation_type(operation_type, body, owned) == expected
