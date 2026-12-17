@@ -2,6 +2,7 @@ import hashlib
 import html
 import secrets
 from datetime import UTC, datetime
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -84,18 +85,30 @@ def testing_users_page(request: Request, db: Session = Depends(get_db)):
     return HTMLResponse(f"""<!doctype html><html><head><meta charset="utf-8"><title>WealthOS | Testing users</title>
 <style>body{{font-family:system-ui;max-width:620px;margin:50px auto;padding:24px;color:#102a43}}label{{display:block;margin:16px 0 6px}}input,select,button{{width:100%;box-sizing:border-box;padding:12px;border:1px solid #c9d4df;border-radius:9px}}button{{margin-top:20px;background:#b8860b;color:white;font-weight:700;cursor:pointer}}pre{{white-space:pre-wrap;background:#f4f7fa;padding:14px;border-radius:9px}}</style></head><body>
 <h1>Reset testing user</h1><p>This permanently wipes only the selected non-admin account and creates a clean replacement.</p>
-<label>Existing testing account</label><select id="uid">{rows}</select>
-<label>New username</label><input id="username" value="tester_friend" autocomplete="off">
-<label>New temporary password</label><input id="password" type="password" autocomplete="new-password">
-<button id="reset">Wipe and reset account</button><pre id="result"></pre>
-<script>
-const csrf=decodeURIComponent((document.cookie.split('; ').find(v=>v.startsWith('__Host-wealthos-csrf='))||'=').split('=')[1]||'');
-document.getElementById('reset').onclick=async()=>{{
- const id=document.getElementById('uid').value; if(!id) return;
- const response=await fetch(`/api/v1/auth/admin/testing-users/${{id}}/reset`,{{method:'POST',credentials:'same-origin',headers:{{'content-type':'application/json','x-csrf-token':csrf}},body:JSON.stringify({{username:document.getElementById('username').value,password:document.getElementById('password').value}})}});
- document.getElementById('result').textContent=JSON.stringify(await response.json(),null,2);
-}};
-</script></body></html>""")
+<form method="post" action="/api/v1/auth/admin/testing-users/reset">
+<label>Existing testing account</label><select name="user_id">{rows}</select>
+<label>New username</label><input name="username" value="tester_friend" autocomplete="off">
+<label>New temporary password</label><input name="password" type="password" autocomplete="new-password">
+<button type="submit">Wipe and reset account</button></form>
+</body></html>""")
+
+
+@router.post("/admin/testing-users/reset")
+async def reset_testing_user_form(request: Request, db: Session = Depends(get_db)):
+    origin = request.headers.get("origin", "").rstrip("/")
+    expected_origin = str(request.base_url).rstrip("/")
+    if origin != expected_origin:
+        raise HTTPException(status_code=403, detail={"key": "auth.csrf_invalid"})
+    values = parse_qs((await request.body()).decode("utf-8"), keep_blank_values=True)
+    try:
+        user_id = int(values.get("user_id", [""])[0])
+        payload = TestUserResetRequest(
+            username=values.get("username", [""])[0],
+            password=values.get("password", [""])[0],
+        )
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail={"key": "auth.invalid_request"}) from error
+    return reset_testing_user(user_id, payload, request, db)
 
 
 @router.post("/admin/testing-users/{user_id}/reset")
