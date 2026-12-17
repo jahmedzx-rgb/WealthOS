@@ -139,6 +139,11 @@ def test_existing_pending_transfers_are_reclassified_without_touching_confirmed_
     db = make_db()
     user = User(email="reclassify@example.com", full_name="Reclassify", is_active=True)
     db.add(user); db.flush()
+    db.add(BankAccount(
+        user_id=user.id, bank_name="SNB", account_type="CURRENT",
+        account_name="Current account", account_identifier="2305",
+        account_identifier_normalized="2305", current_balance=Decimal("0"),
+    ))
     batch = ImportBatch(user_id=user.id, filename="mobile.sms.xml", file_size=10, file_type="application/xml")
     db.add(batch); db.flush()
     body = "حوالة صادرة داخلية ب 44 SAR ل*0005 سليمان"
@@ -158,13 +163,20 @@ def test_existing_pending_transfers_are_reclassified_without_touching_confirmed_
         amount=Decimal("500"), currency="SAR", transaction_date="2026-12-15T10:27:00+03:00",
         confidence=84, source_text=f"2026-12-15T10:27+03:00 | SNB-AlAhli | BANK | {incoming_body}", status="PENDING",
     )
-    db.add_all([pending, confirmed, incoming]); db.commit()
+    credited_body = "تم إيداع مبلغ SAR 125 في حسابك من حساب 2305"
+    credited = ImportedOperation(
+        batch_id=batch.id, operation_type="Income", description=f"SNB-AlAhli · {credited_body}",
+        amount=Decimal("125"), currency="SAR", transaction_date="2026-12-15T11:00:00+03:00",
+        confidence=84, source_text=f"2026-12-15T11:00+03:00 | SNB-AlAhli | BANK | {credited_body}", status="PENDING",
+    )
+    db.add_all([pending, confirmed, incoming, credited]); db.commit()
 
     result = reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
 
-    assert result["reclassified"] == 2
+    assert result["reclassified"] == 3
     assert db.get(ImportedOperation, pending.id).operation_type == "Expense"
     assert db.get(ImportedOperation, incoming.id).operation_type == "Income"
+    assert db.get(ImportedOperation, credited.id).operation_type == "Transfer"
     assert db.get(ImportedOperation, confirmed.id).operation_type == "Transfer"
 
 
@@ -233,6 +245,21 @@ def test_counterparty_name_does_not_override_source_account_ownership():
 
     assert _owner_aware_operation_type("Transfer", body, {"9700"}) == "Income"
     assert _owner_aware_operation_type("Transfer", f"{body} IBAN:9700", {"9700"}) == "Transfer"
+
+
+def test_all_incoming_funds_formats_use_source_account_ownership():
+    owned = {"2305", "6042"}
+    cases = (
+        ("Income", "تم إيداع مبلغ SAR 500 في حسابك من حساب 2305", "Transfer"),
+        ("Income", "تم إيداع مبلغ SAR 500 في حسابك من حساب 9700", "Income"),
+        ("Income", "تم تحويل مبلغ 500 SAR إلى حسابك من الحساب المنتهي بـ 6042", "Transfer"),
+        ("Income", "Your account has been credited Amount: SAR 500 from account 2305", "Transfer"),
+        ("Income", "Funds received Amount: SAR 500 from account 9700", "Income"),
+        ("Transfer", "حوالة واردة بمبلغ 500 SAR من 2305", "Transfer"),
+        ("Transfer", "حوالة واردة بمبلغ 500 SAR من 9700", "Income"),
+    )
+    for operation_type, body, expected in cases:
+        assert _owner_aware_operation_type(operation_type, body, owned) == expected
 
 
 def test_reclassification_does_not_skip_unknown_legacy_date_envelope():

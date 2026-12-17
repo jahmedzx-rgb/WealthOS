@@ -48,12 +48,26 @@ INCOMING_TRANSFER_PATTERN = re.compile(
     r"incoming(?:\s+\w+){0,3}\s+transfer|transfer\s+(?:received|incoming)",
     re.I,
 )
+INCOMING_FUNDS_PATTERN = re.compile(
+    r"(?:تم\s+)?(?:إيداع|ايداع)\s+(?:مبلغ\s+)?[^\n]{0,80}?(?:في|إلى|الى)\s+(?:حسابك|محفظتك)|"
+    r"(?:تم\s+)?تحويل\s+(?:مبلغ\s+)?[^\n]{0,80}?(?:إلى|الى)\s+حسابك|"
+    r"(?:استلام|استلمت)\s+(?:مبلغ\s+)?[^\n]{0,80}?(?:في\s+حسابك)?|"
+    r"(?:amount|funds?)\s+(?:was|were|has\s+been)?\s*(?:credited|deposited|received)\s+(?:to|into|in)\s+(?:your\s+)?account|"
+    r"(?:your\s+)?account\s+(?:was|has\s+been)?\s*(?:credited|funded)|"
+    r"(?:payment|funds?)\s+received",
+    re.I,
+)
 DESTINATION_ACCOUNT_PATTERNS = (
     re.compile(r"(?:إلى|الى|ل)\s*ـ*(?:حساب\s*)?[:：]?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(r"\bto\s*:?\s*(?:account\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
 )
 SOURCE_ACCOUNT_PATTERNS = (
     re.compile(r"(?:من|from)\s*:?\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(
+        r"(?:من|from)\s*:?\s*(?:الحساب|account)?\s*(?:المنتهي\s*(?:بـ|ب)?|ending\s+(?:in|with))?"
+        r"\s*[*xX•·\s]*([0-9]{4})\b",
+        re.I,
+    ),
     re.compile(r"\bfrom\s*:?.{0,80}?\biban\s*:?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(
         r"(?:\bsender\b|مرسل|من)\s*:?.{0,120}?(?:\biban\b|آيبان|ايبان)\s*:?\s*[*xX•·\s]*([0-9]{4})\b",
@@ -118,18 +132,22 @@ def _owner_aware_operation_type(
     any durable source suffix that is present.
     """
     text = normalize(body)
-    if operation_type != "Transfer":
+    if operation_type not in {"Transfer", "Income"}:
         return operation_type
-    if OUTGOING_TRANSFER_PATTERN.search(text) is not None:
+    if operation_type == "Transfer" and OUTGOING_TRANSFER_PATTERN.search(text) is not None:
         if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
         destination = _destination_account_suffix(text)
         if destination is None:
             return operation_type
         return "Transfer" if destination in owned_account_suffixes else "Expense"
-    if INCOMING_TRANSFER_PATTERN.search(text) is not None:
-        if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
-            return operation_type
+    is_incoming = (
+        INCOMING_TRANSFER_PATTERN.search(text) is not None
+        or INCOMING_FUNDS_PATTERN.search(text) is not None
+    )
+    if is_incoming:
+        if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None and operation_type == "Transfer":
+            return "Transfer"
         # Account ownership is authoritative; the counterparty's name is not.
         # An inbound message is an internal transfer only when its source
         # account is one of the user's registered accounts.
@@ -508,13 +526,13 @@ def reclassify_pending_outgoing_transfers(
     until: date | None = None,
     limit: int = 5000,
 ) -> dict:
-    """Reclassify unposted inbound and outbound transfers by ownership."""
+    """Reclassify all unposted inbound funds and outbound transfers by ownership."""
     query = (db.query(ImportedOperation)
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
             ImportBatch.user_id == user.id,
             ImportedOperation.status == "PENDING",
-            ImportedOperation.operation_type == "Transfer",
+            ImportedOperation.operation_type.in_(("Transfer", "Income")),
         ))
     # Imported dates can be ISO or day-first depending on the historical
     # source. Comparing them as database strings silently skips values such as
