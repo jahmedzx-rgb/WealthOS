@@ -13,6 +13,7 @@ class FinancialPlatform:
 
 
 FINANCIAL_PLATFORMS = (
+    FinancialPlatform("WADAIE", "Wadaie", "ودائع", "Saudi Arabia", "", ("TERM_DEPOSITS", "SAVINGS"), "Deposit marketplace and savings products with a dedicated platform cash balance."),
     FinancialPlatform("AFAQ", "Afaq Capital", "آفاق المالية", "Saudi Arabia", "https://afaq.co/ar", ("EQUITY_CROWDFUNDING", "PRIVATE_EQUITY", "PRIVATE_FUND", "PRIVATE_SUKUK", "MANAGED_PORTFOLIO"), "Private equity, private funds, sukuk, and managed portfolios."),
     FinancialPlatform("TAMRA", "Tamra Capital", "تمرة المالية", "Saudi Arabia", "https://tamracapital.sa", ("ROBO_ADVISOR", "MANAGED_PORTFOLIO"), "Automated diversified investment portfolios."),
     FinancialPlatform("MALAA", "Malaa", "ملاءة", "Saudi Arabia", "https://malaa.tech", ("ROBO_ADVISOR", "MANAGED_PORTFOLIO"), "Digital wealth and managed investment portfolios."),
