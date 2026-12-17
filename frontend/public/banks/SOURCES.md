@@ -15,6 +15,8 @@
 - anb.ico: https://online.anb.com.sa/anb_retail_sp2/EN/assets/images/brand/favicon.ico
 - d360.ico: https://d360.com/favicon.ico
 
+- neo.png: https://play.google.com/store/apps/details?id=com.snb.neo — official NEO app icon published by The Saudi National Bank (SNB) on Google Play.
+
 Official website favicons retrieved 2026-09-06. Bank trademarks belong to their owners; used to identify the user's bank, not imply affiliation. Served locally; no customer data is sent to logo providers.
 
 - snb.ico: https://www.alahli.com/dist/SNB-Web/favicon.ico

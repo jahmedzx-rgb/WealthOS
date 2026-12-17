@@ -29,7 +29,7 @@ export default function BankIdentity({ bank, children }: { bank: string; childre
   const knownBank = banks.some(([candidate]) => candidate === key)
   const [failed, setFailed] = useState<string>()
   const iconClass=key==='jazira'?' bank-identity__icon--jazira':key==='neo'?' bank-identity__icon--neo':''
-  const iconSource=key==='jazira'?'/banks/jazira-symbol.svg':key==='neo'?'/banks/neo-app.jpg':`/banks/${key}.${key === 'enbd' || key === 'bsf' ? 'png' : 'ico'}`
+  const iconSource=key==='jazira'?'/banks/jazira-symbol.svg':key==='neo'?'/banks/neo.png':`/banks/${key}.${key === 'enbd' || key === 'bsf' ? 'png' : 'ico'}`
   return <span className="bank-identity"><span className={`bank-identity__icon${key && failed !== key ? iconClass : ''}`} aria-hidden="true">
     {knownBank && failed !== key ? <img src={iconSource} alt="" width={24} height={24} onError={() => setFailed(key)}/> : <Landmark size={20}/>}
   </span><span className="bank-identity__name">{children ?? bank}</span></span>

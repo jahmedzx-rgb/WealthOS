@@ -3,7 +3,7 @@
 .bank-identity__icon img { width: 24px; height: 24px; object-fit: contain; }
 .bank-identity__icon--jazira { background: #000; border-color: #000; }
 .bank-identity__icon--jazira img { filter: brightness(0) invert(1); }
-.bank-identity__icon--neo { border-color: var(--border-primary); background: #fff; }
-.bank-identity__icon--neo img { width: 24px; height: 24px; border-radius: 6px; image-rendering: auto; }
+.bank-identity__icon--neo { overflow: hidden; border-color: #12383d; background: #071f23; }
+.bank-identity__icon--neo img { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; image-rendering: auto; }
 .bank-identity__icon img[src="/banks/enbd.png"] { filter: grayscale(1) invert(1); }
 .bank-identity__name { min-width: 0; overflow-wrap: anywhere; }
