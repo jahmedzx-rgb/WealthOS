@@ -55,9 +55,13 @@ DESTINATION_ACCOUNT_PATTERNS = (
 SOURCE_ACCOUNT_PATTERNS = (
     re.compile(r"(?:من|from)\s*:?\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(r"\bfrom\s*:?.{0,80}?\biban\s*:?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(
+        r"(?:\bsender\b|مرسل|من)\s*:?.{0,120}?(?:\biban\b|آيبان|ايبان)\s*:?\s*[*xX•·\s]*([0-9]{4})\b",
+        re.I,
+    ),
 )
 OWNED_ASSET_SOURCE_PATTERN = re.compile(
-    r"\b(?:wadaie|abyan|stake|afaq)\b|ودائع|أبيان|ابيان|آفاق|افاق",
+    r"\b(?:wadaie|abyan|stake|afaq|alkhabeer)\b|ودائع|أبيان|ابيان|آفاق|افاق|الخبير",
     re.I,
 )
 
