@@ -533,6 +533,8 @@ def reclassify_pending_outgoing_transfers(
             lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")).date(),
             lambda item: datetime.strptime(item[:10], "%d/%m/%Y").date(),
             lambda item: datetime.strptime(item[:10], "%d-%m-%Y").date(),
+            lambda item: datetime.strptime(item[:8], "%d/%m/%y").date(),
+            lambda item: datetime.strptime(item[:8], "%d-%m-%y").date(),
         ):
             try:
                 return parser(raw)
