@@ -43,9 +43,22 @@ OUTGOING_TRANSFER_PATTERN = re.compile(
     r"outgoing(?:\s+\w+){0,3}\s+transfer|transfer\s+(?:sent|outgoing)",
     re.I,
 )
+INCOMING_TRANSFER_PATTERN = re.compile(
+    r"(?:حوالة|تحويل)\s+(?:مالية\s+)?واردة|"
+    r"incoming(?:\s+\w+){0,3}\s+transfer|transfer\s+(?:received|incoming)",
+    re.I,
+)
 DESTINATION_ACCOUNT_PATTERNS = (
     re.compile(r"(?:إلى|الى|ل)\s*ـ*(?:حساب\s*)?[:：]?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(r"\bto\s*:?\s*(?:account\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
+)
+SOURCE_ACCOUNT_PATTERNS = (
+    re.compile(r"(?:من|from)\s*:?\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(r"\bfrom\s*:?.{0,80}?\biban\s*:?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
+)
+OWNED_ASSET_SOURCE_PATTERN = re.compile(
+    r"\b(?:wadaie|abyan|stake|afaq)\b|ودائع|أبيان|ابيان|آفاق|افاق",
+    re.I,
 )
 
 
@@ -91,24 +104,40 @@ def _destination_account_suffix(body: str) -> str | None:
     return None
 
 
+def _source_account_suffix(body: str) -> str | None:
+    text = normalize(body)
+    for pattern in SOURCE_ACCOUNT_PATTERNS:
+        if match := pattern.search(text):
+            return match.group(1)
+    return None
+
+
 def _owner_aware_operation_type(
     operation_type: str,
     body: str,
     owned_account_suffixes: set[str],
 ) -> str:
-    """Treat completed outbound transfers to third parties as expenses.
+    """Classify transfers using the user's durable account identifiers.
 
-    Transfers to an account owned by the user remain internal transfers.  If
-    the destination identifier is missing, keep the parser's neutral Transfer
-    result so the review queue asks the user instead of guessing.
+    Outbound transfers to third parties are expenses and inbound transfers
+    from third parties are income. Transfers between the user's own accounts
+    remain internal. If the relevant identifier is missing, keep the parser's
+    neutral Transfer result so the review queue asks instead of guessing.
     """
     text = normalize(body)
-    if operation_type != "Transfer" or OUTGOING_TRANSFER_PATTERN.search(text) is None:
+    if operation_type != "Transfer":
         return operation_type
-    destination = _destination_account_suffix(text)
-    if destination is None:
-        return operation_type
-    return "Transfer" if destination in owned_account_suffixes else "Expense"
+    if OUTGOING_TRANSFER_PATTERN.search(text) is not None:
+        destination = _destination_account_suffix(text)
+        if destination is None:
+            return operation_type
+        return "Transfer" if destination in owned_account_suffixes else "Expense"
+    if INCOMING_TRANSFER_PATTERN.search(text) is not None:
+        source = _source_account_suffix(text)
+        if source is None or OWNED_ASSET_SOURCE_PATTERN.search(text) is not None:
+            return operation_type
+        return "Transfer" if source in owned_account_suffixes else "Income"
+    return operation_type
 
 # Trusted financial senders that must remain available for the private bridge
 # even when an older paired device still has a cached allowlist.
@@ -481,7 +510,7 @@ def reclassify_pending_outgoing_transfers(
     until: date | None = None,
     limit: int = 5000,
 ) -> dict:
-    """Reclassify only unposted mobile drafts using the user's account list."""
+    """Reclassify unposted inbound and outbound transfers by ownership."""
     query = (db.query(ImportedOperation)
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
@@ -544,8 +573,9 @@ def repair_incomplete_mobile_messages(
     )
 
 
-@router.post("/messages/reclassify-outgoing-transfers")
-def reclassify_outgoing_transfers(
+@router.post("/messages/reclassify-transfers")
+@router.post("/messages/reclassify-outgoing-transfers", include_in_schema=False)
+def reclassify_transfers(
     limit: int = Query(default=5000, ge=1, le=5000),
     since: date = Query(default=date(2026, 11, 1)),
     until: date | None = Query(default=None),

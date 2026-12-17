@@ -9,7 +9,7 @@ export type PendingReviewPage = {items:PendingReviewItem[];batches:PendingReview
 export function getPendingImportBatches(){return apiGet<SavedImportBatch[]>('/imports/batches/pending')}
 export function getPendingReviewPage(page=1,pageSize=50){return apiGet<PendingReviewPage>(`/imports/operations/pending-page?page=${page}&page_size=${pageSize}`)}
 export function getPendingReviewSummary(){return getPendingReviewPage(1,10)}
-export function reclassifyPendingOutgoingTransfers(){return apiPost<{checked:number;reclassified:number;reclassified_ids:number[]}>('/mobile/messages/reclassify-outgoing-transfers?since=2026-11-01&limit=5000',{})}
+export function reclassifyPendingTransfers(){return apiPost<{checked:number;reclassified:number;reclassified_ids:number[]}>('/mobile/messages/reclassify-transfers?since=2026-11-01&limit=5000',{})}
 export function getImportBatches(){return apiGet<SavedImportBatch[]>('/imports/batches')}
 export function deleteImportBatch(id:number){return apiDelete(`/imports/batches/${id}`)}
 export function updateImportedOperation(id:number,status:'IGNORED'){return apiPatch<{id:number;status:string}>(`/imports/operations/${id}/${status}`)}

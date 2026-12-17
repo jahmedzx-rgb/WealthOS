@@ -72,15 +72,23 @@ def test_financial_parser_is_sender_agnostic_for_approved_institutions():
         assert parsed.amount == Decimal("25.00")
 
 
-def test_outgoing_transfer_classification_uses_owned_destination_accounts():
+def test_transfer_classification_uses_owned_source_and_destination_accounts():
     owned = {"0202", "2305"}
     own_account = "حوالة مالية صادرة من حساب: 3774** إلى حساب: 0202** القيمة: SAR 252.13"
     third_party = "حوالة صادرة داخلية بـ SAR 44 لـ*0005 سليمان سليمان"
     unknown_destination = "Outgoing transfer amount SAR 75.00 to beneficiary Ahmed"
+    own_incoming = "حوالة واردة داخلية ب 500 SAR من*2305 أحمد الغامدي"
+    third_party_incoming = "حوالة واردة داخلية ب 500 SAR من*9700 عبدالله الغامدي"
+    unknown_source = "Incoming transfer amount SAR 500 from Abdullah"
+    wadaie_withdrawal = "حوالة واردة محلية ب 500 SAR من *0018 Wadaie"
 
     assert _owner_aware_operation_type("Transfer", own_account, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", third_party, owned) == "Expense"
     assert _owner_aware_operation_type("Transfer", unknown_destination, owned) == "Transfer"
+    assert _owner_aware_operation_type("Transfer", own_incoming, owned) == "Transfer"
+    assert _owner_aware_operation_type("Transfer", third_party_incoming, owned) == "Income"
+    assert _owner_aware_operation_type("Transfer", unknown_source, owned) == "Transfer"
+    assert _owner_aware_operation_type("Transfer", wadaie_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
 
 
@@ -118,7 +126,7 @@ def test_ingestion_classifies_third_party_outgoing_transfer_as_expense():
     assert [operation.operation_type for operation in operations] == ["Transfer", "Expense"]
 
 
-def test_existing_pending_transfer_is_reclassified_without_touching_confirmed_rows():
+def test_existing_pending_transfers_are_reclassified_without_touching_confirmed_rows():
     db = make_db()
     user = User(email="reclassify@example.com", full_name="Reclassify", is_active=True)
     db.add(user); db.flush()
@@ -135,12 +143,19 @@ def test_existing_pending_transfer_is_reclassified_without_touching_confirmed_ro
         amount=Decimal("44"), currency="SAR", transaction_date="2026-12-14T13:00:00+03:00",
         confidence=84, source_text=f"2026-12-14T13:00+03:00 | SNB-AlAhli | BANK | {body}", status="CONFIRMED",
     )
-    db.add_all([pending, confirmed]); db.commit()
+    incoming_body = "حوالة واردة داخلية ب 500 SAR من*9700 عبدالله الغامدي"
+    incoming = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"SNB-AlAhli · {incoming_body}",
+        amount=Decimal("500"), currency="SAR", transaction_date="2026-12-15T10:27:00+03:00",
+        confidence=84, source_text=f"2026-12-15T10:27+03:00 | SNB-AlAhli | BANK | {incoming_body}", status="PENDING",
+    )
+    db.add_all([pending, confirmed, incoming]); db.commit()
 
     result = reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
 
-    assert result["reclassified"] == 1
+    assert result["reclassified"] == 2
     assert db.get(ImportedOperation, pending.id).operation_type == "Expense"
+    assert db.get(ImportedOperation, incoming.id).operation_type == "Income"
     assert db.get(ImportedOperation, confirmed.id).operation_type == "Transfer"
 
 
