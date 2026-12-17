@@ -1,8 +1,70 @@
+.cpanel {
+  --cp-gold-light: #f0d58f;
+  --cp-gold: #d8b45c;
+  --cp-gold-deep: #c39537;
+  --cp-gold-dark: #8f6825;
+  --cp-navy: #153454;
+}
+
 .cpanel__logo > img {
   display: block;
   width: 42px;
   height: 42px;
   object-fit: contain;
+}
+
+.cpanel__logo em {
+  color: var(--cp-gold-deep);
+}
+
+.cpanel__nav {
+  background: linear-gradient(180deg, var(--cp-gold), var(--cp-gold-deep));
+  box-shadow: inset 0 1px var(--cp-gold-light);
+}
+
+.cpanel__nav a,
+.cpanel__nav button {
+  color: #fff;
+  border-inline-end-color: #e4c675;
+  text-shadow: 0 1px 1px #5f431d80;
+}
+
+.cpanel__nav a:hover,
+.cpanel__nav button:hover {
+  background: var(--cp-gold-dark);
+}
+
+.tool-grid > a {
+  color: var(--cp-gold-dark);
+}
+
+.tool-grid i {
+  background: var(--cp-navy);
+  border-color: #f5e8c2;
+  box-shadow: 0 0 0 2px var(--cp-gold-deep);
+}
+
+.cpanel__sidebar dt,
+.stat span {
+  color: var(--cp-gold-dark);
+}
+
+.stat i {
+  background: var(--cp-gold);
+}
+
+.admin-module button,
+.control-panel__reset button {
+  color: var(--cp-navy);
+  border-color: #9f772c;
+  background: linear-gradient(180deg, var(--cp-gold-light), var(--cp-gold));
+  text-shadow: 0 1px #ffffff66;
+}
+
+.admin-module button:hover,
+.control-panel__reset button:hover {
+  color: #fff;
+  background: var(--cp-gold-dark);
 }
 
 .standalone-state .brand-mark {
@@ -12,4 +74,8 @@
   object-fit: contain;
   background: transparent;
   border-radius: 0;
+}
+
+.standalone-state a {
+  color: #8f6825;
 }
