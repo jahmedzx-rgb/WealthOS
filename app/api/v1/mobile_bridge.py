@@ -555,7 +555,12 @@ def reclassify_pending_outgoing_transfers(
     changed_ids = []
     for operation in rows:
         evidence = (operation.source_text or "").split(" | ", 3)
-        body = evidence[3] if len(evidence) == 4 else (operation.description or "").split(" · ", 1)[-1]
+        # The normalized description is the durable message text shown in the
+        # review queue. Historical source_text envelopes changed shape across
+        # connector versions, so using them first can accidentally classify
+        # the envelope instead of the financial message itself.
+        description_body = (operation.description or "").split(" · ", 1)[-1].strip()
+        body = description_body or (evidence[3] if len(evidence) == 4 else operation.source_text or "")
         revised = _owner_aware_operation_type(operation.operation_type, body, owned_suffixes)
         if revised != operation.operation_type:
             operation.operation_type = revised

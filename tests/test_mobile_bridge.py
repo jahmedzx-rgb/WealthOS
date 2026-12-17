@@ -186,6 +186,26 @@ def test_reclassification_accepts_historical_day_first_dates():
     assert db.get(ImportedOperation, operation.id).operation_type == "Income"
 
 
+def test_reclassification_prefers_durable_description_over_legacy_envelope():
+    db = make_db()
+    user = User(email="legacy-envelope@example.com", full_name="Legacy Envelope", is_active=True)
+    db.add(user); db.flush()
+    batch = ImportBatch(user_id=user.id, filename="legacy.sms.xml", file_size=10, file_type="application/xml")
+    db.add(batch); db.flush()
+    body = "Incoming Transfer Approved To:0015 Amount:SAR 507.69 Sender:شركة مواسم الهجرة المحدودة IBAN:9700 Bank:SAUDI NATIONAL BANK"
+    operation = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"anb · {body}",
+        amount=Decimal("507.69"), currency="SAR", transaction_date="14/12/2026 12:10",
+        confidence=84, source_text="legacy | connector | envelope | metadata-without-the-message", status="PENDING",
+    )
+    db.add(operation); db.commit()
+
+    result = reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
+
+    assert result["reclassified"] == 1
+    assert db.get(ImportedOperation, operation.id).operation_type == "Income"
+
+
 def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance():
     first = parse_financial_message(
         "BSF",
