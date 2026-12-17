@@ -10,7 +10,7 @@ from app.database.engine import get_db
 from app.investing.application.buy_stock import BuyStockUseCase
 from app.investing.application.sell_stock import SellStockUseCase
 from app.investing.enums.trade_type import TradeType
-from app.investing.schemas.buy_stock import BuyStockRequest
+from app.investing.schemas.buy_stock import BuyStockRequest, TradeCorrectionRequest
 from app.investing.schemas.broker import BrokerCommissionRequest, BrokerRequest
 from app.investing.schemas.investment_platform import InvestmentPlatformRequest
 from app.investing.schemas.security import MarketSecurityRequest, PrivateFundRequest, SaudiSecurityRequest
@@ -19,6 +19,7 @@ from app.investing.models.position import Position
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.broker import Broker
 from app.investing.models.investment_platform import InvestmentPlatform
+from app.investing.models.trade import Trade
 from app.core.models.entity import Entity
 from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
@@ -52,6 +53,9 @@ from app.investing.services.portfolio_service import PortfolioService
 from app.investing.services.distribution_provider import MultiSourceDistributionProvider, SahmkDistributionProvider, VerifiedSaudiExchangeDistributionProvider, YahooDistributionProvider
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
 from app.investing.services.commission_calculator import calculate_trade_commission
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
+from app.accounting.services.ledger_service import LedgerService
 from app.investing.services.market_price_service import MarketPriceService
 from app.investing.services.analyst_consensus_provider import SahmkAnalystConsensusProvider, SouqDataAnalystConsensusProvider, YahooAnalystConsensusProvider
 
@@ -757,3 +761,87 @@ def create_trade(
     raise ValueError(
         f"Unsupported trade type: {request.side}"
     )
+
+
+@router.patch("/trades/{trade_id}/correction")
+def correct_buy_trade(
+    trade_id: int,
+    request: TradeCorrectionRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    trade = db.query(Trade).filter(Trade.id == trade_id).with_for_update().first()
+    if trade is None:
+        raise HTTPException(status_code=404, detail="Trade not found.")
+    try:
+        portfolio = PortfolioService(db).get(trade.portfolio_id, user.id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    if trade.side != TradeType.BUY:
+        raise HTTPException(status_code=422, detail="Only buy-trade corrections are supported here.")
+    reference = f"portfolio:{trade.portfolio_id}:security:{trade.security_id}"
+    original_entry = db.query(JournalEntry).filter(
+        JournalEntry.id == request.journal_entry_id,
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference == reference,
+    ).first()
+    if original_entry is None:
+        raise HTTPException(status_code=422, detail="The selected journal entry does not match this trade.")
+
+    old_gross = (trade.quantity * trade.price).quantize(Decimal("0.01"))
+    old_fee = Decimal(trade.commission or 0).quantize(Decimal("0.01"))
+    new_gross = request.gross_amount.quantize(Decimal("0.01"))
+    new_fee = (request.commission + request.commission_tax).quantize(Decimal("0.01"))
+    gross_delta = new_gross - old_gross
+    fee_delta = new_fee - old_fee
+    cash_delta = gross_delta + fee_delta
+    if gross_delta < 0 or fee_delta < 0:
+        raise HTTPException(status_code=422, detail="This correction workflow only supports additional trade value or fees.")
+
+    security = db.query(Security).filter(Security.id == trade.security_id).first()
+    if security is None:
+        raise HTTPException(status_code=404, detail="Security not found.")
+    resolver = InvestmentAccountResolver(db)
+    investment_account = resolver.resolve(security)
+    cash_account = resolver.get_brokerage_cash_account()
+    fee_account = resolver.account_resolver.get_by_code(5610)
+    lines: list[JournalLineInput] = []
+    if gross_delta:
+        lines.append(JournalLineInput(account_id=investment_account.id, debit=gross_delta, credit=Decimal("0.00")))
+    if fee_delta:
+        lines.append(JournalLineInput(account_id=fee_account.id, debit=fee_delta, credit=Decimal("0.00")))
+    if cash_delta:
+        lines.append(JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=cash_delta))
+    if not lines:
+        return {"trade_id": trade.id, "journal_entry_id": None, "gross_amount": new_gross, "commission": request.commission, "commission_tax": request.commission_tax, "total_cash": new_gross + new_fee}
+
+    trade.price = (new_gross / trade.quantity).quantize(Decimal("0.00000001"))
+    trade.commission = new_fee
+    portfolio.cash_balance -= cash_delta
+    position = db.query(Position).filter(Position.portfolio_id == trade.portfolio_id, Position.security_id == trade.security_id).with_for_update().first()
+    if position is None:
+        raise HTTPException(status_code=404, detail="Position not found.")
+    if position.quantity <= 0:
+        raise HTTPException(status_code=422, detail="The trade position has no remaining quantity to correct.")
+    # Fees are operating expenses, not part of the security cost basis.  Only
+    # the confirmed difference in the gross execution value adjusts the
+    # position's weighted average cost.
+    position.average_cost = (
+        (position.quantity * position.average_cost) + gross_delta
+    ) / position.quantity
+    correction_entry = LedgerService(db).post(
+        user_id=user.id,
+        description=f"Trade correction · {security.symbol} · Commission {request.commission} · VAT {request.commission_tax}",
+        transaction_date=trade.trade_date,
+        lines=lines,
+        related_reference=f"{reference}·trade-correction:{trade.id}",
+    )
+    db.commit()
+    return {
+        "trade_id": trade.id,
+        "journal_entry_id": correction_entry.id,
+        "gross_amount": new_gross,
+        "commission": request.commission,
+        "commission_tax": request.commission_tax,
+        "total_cash": new_gross + new_fee,
+    }

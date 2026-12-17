@@ -66,7 +66,8 @@ class BuyStockService:
             trade_date=trade_date,
         )
 
-        total_cost = (quantity * price) + commission
+        gross_cost = quantity * price
+        total_cost = gross_cost + commission
 
         if has_insufficient_balance(portfolio.cash_balance, total_cost):
             raise ValueError(
@@ -74,13 +75,11 @@ class BuyStockService:
             )
         portfolio.cash_balance -= total_cost
 
-        unit_cost = total_cost / quantity
-
         position = self.position_service.update_buy(
             portfolio_id=portfolio_id,
             security_id=security_id,
             quantity=quantity,
-            price=unit_cost,
+            price=price,
         )
 
         investment_account = (
@@ -93,6 +92,7 @@ class BuyStockService:
             self.investment_account_resolver
             .get_brokerage_cash_account()
         )
+        fee_account = self.investment_account_resolver.account_resolver.get_by_code(5610)
 
         display_name = security.name.removesuffix(" Fund") if security.security_type == "REIT" else security.name
         entry = self.ledger.post(
@@ -102,9 +102,14 @@ class BuyStockService:
             lines=[
                 JournalLineInput(
                     account_id=investment_account.id,
-                    debit=total_cost,
+                    debit=gross_cost,
                     credit=Decimal("0.00"),
                 ),
+                *([JournalLineInput(
+                    account_id=fee_account.id,
+                    debit=commission,
+                    credit=Decimal("0.00"),
+                )] if commission else []),
                 JournalLineInput(
                     account_id=cash_account.id,
                     debit=Decimal("0.00"),

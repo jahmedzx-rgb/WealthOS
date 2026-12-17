@@ -1,4 +1,4 @@
-import { apiPost } from './api'
+import { apiPatch, apiPost } from './api'
 
 export type TradeRequest = {
   portfolio_id: number
@@ -26,4 +26,8 @@ export async function createTrade(
     '/investing/trades',
     request,
   )
+}
+
+export function correctTrade(tradeId:number,input:{journal_entry_id:number;gross_amount:number;commission:number;commission_tax:number}){
+  return apiPatch<{trade_id:number;journal_entry_id:number|null;gross_amount:number;commission:number;commission_tax:number;total_cash:number}>(`/investing/trades/${tradeId}/correction`,input)
 }

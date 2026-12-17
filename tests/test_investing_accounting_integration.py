@@ -50,7 +50,8 @@ def test_saudi_reit_buy_and_profitable_sale_are_fully_linked_to_accounting():
     assert bought["journal_entry"].transaction_date == trade_date
     assert bought["journal_entry"].related_reference == f"portfolio:{portfolio.id}:security:{security.id}"
     assert {(account.code, line.debit, line.credit) for line, account in buy_lines} == {
-        (1320, Decimal("51.00"), Decimal("0.00")),
+        (1320, Decimal("50.00"), Decimal("0.00")),
+        (5610, Decimal("1.00"), Decimal("0.00")),
         (1130, Decimal("0.00"), Decimal("51.00")),
     }
 
@@ -60,9 +61,9 @@ def test_saudi_reit_buy_and_profitable_sale_are_fully_linked_to_accounting():
     assert sum((line.debit for line, _ in sell_lines), Decimal("0")) == sum((line.credit for line, _ in sell_lines), Decimal("0"))
     assert {(account.code, line.debit, line.credit) for line, account in sell_lines} == {
         (1130, Decimal("59.00"), Decimal("0.00")),
-        (1320, Decimal("0.00"), Decimal("51.00")),
+        (1320, Decimal("0.00"), Decimal("50.00")),
         (5610, Decimal("1.00"), Decimal("0.00")),
-        (4600, Decimal("0.00"), Decimal("9.00")),
+        (4600, Decimal("0.00"), Decimal("10.00")),
     }
     assert portfolio.cash_balance == Decimal("1008.00")
 

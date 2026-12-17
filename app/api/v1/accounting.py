@@ -98,6 +98,8 @@ from app.accounting.models.bank_card import BankCard
 from app.accounting.schemas.bank_card import BankCardRequest
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.investing.models.distribution_announcement import DistributionAnnouncement
+from app.investing.models.portfolio import Portfolio
+from app.core.models.entity import Entity
 from app.investing.services.exchange_rate_service import ExchangeRateService
 
 
@@ -105,6 +107,16 @@ router = APIRouter(
     prefix="/accounting",
     tags=["Accounting"],
 )
+
+
+def _portfolio_journal_currency(reference: str, portfolio_currencies: dict[int, str]) -> str | None:
+    if not reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:", "portfolio:")):
+        return None
+    try:
+        portfolio_id = int(reference.split(":", 2)[1])
+    except (IndexError, ValueError):
+        return None
+    return portfolio_currencies.get(portfolio_id)
 
 
 class ExpenseCreditCardCorrectionRequest(BaseModel):
@@ -541,6 +553,10 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
     cards = {card.id: card for card in db.query(CreditCardAccount).filter(CreditCardAccount.user_id == user.id).all()}
     result = []
     distribution_currencies = {item.id: item.currency_code for item in db.query(DistributionAnnouncement).filter(DistributionAnnouncement.user_id == user.id).all()}
+    portfolio_currencies = {
+        portfolio.id: portfolio.base_currency.code
+        for portfolio in db.query(Portfolio).join(Entity, Portfolio.entity_id == Entity.id).filter(Entity.user_id == user.id).all()
+    }
     rates = ExchangeRateService()
     for entry in entries:
         rows = db.query(JournalLine, Account).join(Account, JournalLine.account_id == Account.id).filter(JournalLine.journal_entry_id == entry.id).order_by(JournalLine.id).all()
@@ -561,6 +577,7 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
                 source_currency = distribution_currencies.get(int(reference.split("·distribution:", 1)[1]))
             except ValueError:
                 pass
+        source_currency = source_currency or _portfolio_journal_currency(reference, portfolio_currencies)
         rate = (rates.SAR_RATES[source_currency] / rates.SAR_RATES[user.base_currency_code]
                 if source_currency in rates.SAR_RATES and user.base_currency_code in rates.SAR_RATES else Decimal("1"))
         result.append({"id": entry.id, "transaction_date": entry.transaction_date, "description": entry.description, "related_reference": entry.related_reference, "created_at": entry.created_at,
@@ -601,6 +618,12 @@ def journal_entry(entry_id: int, db: Session = Depends(get_db), user: User = Dep
             source_currency = announcement.currency_code if announcement else None
         except ValueError:
             pass
+    if source_currency is None:
+        portfolio_currencies = {
+            portfolio.id: portfolio.base_currency.code
+            for portfolio in db.query(Portfolio).join(Entity, Portfolio.entity_id == Entity.id).filter(Entity.user_id == user.id).all()
+        }
+        source_currency = _portfolio_journal_currency(reference, portfolio_currencies)
     rates = ExchangeRateService()
     rate = (rates.SAR_RATES[source_currency] / rates.SAR_RATES[user.base_currency_code]
             if source_currency in rates.SAR_RATES and user.base_currency_code in rates.SAR_RATES else Decimal("1"))

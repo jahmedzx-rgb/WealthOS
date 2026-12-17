@@ -213,10 +213,11 @@ class PortfolioHistoryService:
             for trade in trades:
                 trade_quantity = Decimal(trade.quantity)
                 trade_total = trade_quantity * Decimal(trade.price) * multiplier
-                commission = Decimal(trade.commission or 0)
                 if trade.side == "BUY":
                     quantity -= trade_quantity
-                    total_cost -= trade_total + commission
+                    # Brokerage fees are recorded as expenses and therefore
+                    # are not included in the security's historical cost.
+                    total_cost -= trade_total
                 else:
                     historical_average_cost = total_cost / quantity / multiplier if quantity else Decimal(position.average_cost)
                     quantity += trade_quantity
