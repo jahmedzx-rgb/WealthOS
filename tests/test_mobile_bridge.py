@@ -8,13 +8,16 @@ from starlette.requests import Request
 import app.database.model_registry  # noqa: F401
 from app.api.v1.mobile_bridge import (
     _effective_sender_allowlist,
+    _owner_aware_operation_type,
     claim_pairing,
     create_pairing,
     ingest_messages,
     list_devices,
+    reclassify_pending_outgoing_transfers,
     refresh_incomplete_mobile_operations,
     reparse_unlinked_mobile_messages,
 )
+from app.accounting.models.bank_account import BankAccount
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
@@ -67,6 +70,78 @@ def test_financial_parser_is_sender_agnostic_for_approved_institutions():
         assert parsed is not None, sender
         assert parsed.operation_type == "Expense"
         assert parsed.amount == Decimal("25.00")
+
+
+def test_outgoing_transfer_classification_uses_owned_destination_accounts():
+    owned = {"0202", "2305"}
+    own_account = "حوالة مالية صادرة من حساب: 3774** إلى حساب: 0202** القيمة: SAR 252.13"
+    third_party = "حوالة صادرة داخلية بـ SAR 44 لـ*0005 سليمان سليمان"
+    unknown_destination = "Outgoing transfer amount SAR 75.00 to beneficiary Ahmed"
+
+    assert _owner_aware_operation_type("Transfer", own_account, owned) == "Transfer"
+    assert _owner_aware_operation_type("Transfer", third_party, owned) == "Expense"
+    assert _owner_aware_operation_type("Transfer", unknown_destination, owned) == "Transfer"
+    assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
+
+
+def test_ingestion_classifies_third_party_outgoing_transfer_as_expense():
+    db = make_db()
+    user = User(email="owner-aware@example.com", full_name="Owner Aware", is_active=True)
+    db.add(user); db.flush()
+    db.add(BankAccount(
+        user_id=user.id, bank_name="SNB", account_type="CURRENT",
+        account_name="Current account", account_identifier="2305",
+        account_identifier_normalized="2305", current_balance=Decimal("0"),
+    ))
+    db.commit()
+    pairing = create_pairing(PairingCreate(sender_allowlist=["SNB-AlAhli"]), db, user)
+    claimed = claim_pairing(PairingClaim(
+        pairing_secret=pairing["pairing_secret"], device_name="Ahmed Phone",
+        installation_id="installation-owner-aware", app_version="0.2.2", os_version="Android 15",
+    ), request(), db)
+    device = db.query(MobileDevice).filter_by(public_id=claimed["device_id"]).one()
+    result = ingest_messages(MobileMessageBatch(messages=[
+        MobileMessageInput(
+            source_id="own-transfer", sender="SNB-AlAhli",
+            body="حوالة صادرة داخلية ب 500 SAR ل*2305 أحمد",
+            received_at=datetime(2026, 12, 14, 12, tzinfo=UTC),
+        ),
+        MobileMessageInput(
+            source_id="third-party-transfer", sender="SNB-AlAhli",
+            body="حوالة صادرة داخلية ب 44 SAR ل*0005 سليمان",
+            received_at=datetime(2026, 12, 14, 13, tzinfo=UTC),
+        ),
+    ], history_sync=True), db, device)
+
+    assert result["accepted"] == 2
+    operations = db.query(ImportedOperation).order_by(ImportedOperation.transaction_date).all()
+    assert [operation.operation_type for operation in operations] == ["Transfer", "Expense"]
+
+
+def test_existing_pending_transfer_is_reclassified_without_touching_confirmed_rows():
+    db = make_db()
+    user = User(email="reclassify@example.com", full_name="Reclassify", is_active=True)
+    db.add(user); db.flush()
+    batch = ImportBatch(user_id=user.id, filename="mobile.sms.xml", file_size=10, file_type="application/xml")
+    db.add(batch); db.flush()
+    body = "حوالة صادرة داخلية ب 44 SAR ل*0005 سليمان"
+    pending = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"SNB-AlAhli · {body}",
+        amount=Decimal("44"), currency="SAR", transaction_date="2026-12-14T12:00:00+03:00",
+        confidence=84, source_text=f"2026-12-14T12:00+03:00 | SNB-AlAhli | BANK | {body}", status="PENDING",
+    )
+    confirmed = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"SNB-AlAhli · {body}",
+        amount=Decimal("44"), currency="SAR", transaction_date="2026-12-14T13:00:00+03:00",
+        confidence=84, source_text=f"2026-12-14T13:00+03:00 | SNB-AlAhli | BANK | {body}", status="CONFIRMED",
+    )
+    db.add_all([pending, confirmed]); db.commit()
+
+    result = reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
+
+    assert result["reclassified"] == 1
+    assert db.get(ImportedOperation, pending.id).operation_type == "Expense"
+    assert db.get(ImportedOperation, confirmed.id).operation_type == "Transfer"
 
 
 def test_bsf_purchase_prefers_transaction_amount_over_fee_and_available_balance():

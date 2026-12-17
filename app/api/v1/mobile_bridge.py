@@ -17,11 +17,13 @@ from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
-from app.accounting.services.ledger_service import LedgerService
 from app.core.models.entity import Entity
+from app.investing.models.portfolio import Portfolio
+from app.accounting.services.ledger_service import LedgerService
 from app.investing.models.distribution_announcement import DistributionAnnouncement
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.position import Position
@@ -35,6 +37,78 @@ from app.security.web_auth import check_rate_limit, client_key, token_digest
 
 
 router = APIRouter(prefix="/mobile", tags=["Mobile bridge"])
+
+OUTGOING_TRANSFER_PATTERN = re.compile(
+    r"(?:حوالة|تحويل)\s+(?:مالية\s+)?صادرة|"
+    r"outgoing(?:\s+\w+){0,3}\s+transfer|transfer\s+(?:sent|outgoing)",
+    re.I,
+)
+DESTINATION_ACCOUNT_PATTERNS = (
+    re.compile(r"(?:إلى|الى|ل)\s*(?:حساب\s*)?[:：]?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(r"\bto\s*:?\s*(?:account\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
+)
+
+
+def _account_last4(value: str | None) -> str | None:
+    digits = re.sub(r"\D", "", normalize(value or ""))
+    return digits[-4:] if len(digits) >= 4 else None
+
+
+def _owned_account_suffixes(db: Session, user_id: int) -> set[str]:
+    suffixes = {
+        suffix
+        for (value,) in db.query(BankAccount.account_identifier).filter(BankAccount.user_id == user_id).all()
+        if (suffix := _account_last4(value)) is not None
+    }
+    audits = db.query(
+        BankAccountIdentifierAudit.previous_last4,
+        BankAccountIdentifierAudit.new_last4,
+    ).filter(BankAccountIdentifierAudit.user_id == user_id).all()
+    suffixes.update(
+        suffix
+        for audit in audits
+        for value in audit
+        if (suffix := _account_last4(value)) is not None
+    )
+    portfolio_identifiers = (db.query(Portfolio.account_identifier, Portfolio.portfolio_number)
+        .join(Entity, Entity.id == Portfolio.entity_id)
+        .filter(Entity.user_id == user_id)
+        .all())
+    suffixes.update(
+        suffix
+        for identifiers in portfolio_identifiers
+        for value in identifiers
+        if (suffix := _account_last4(value)) is not None
+    )
+    return suffixes
+
+
+def _destination_account_suffix(body: str) -> str | None:
+    text = normalize(body)
+    for pattern in DESTINATION_ACCOUNT_PATTERNS:
+        if match := pattern.search(text):
+            return match.group(1)
+    return None
+
+
+def _owner_aware_operation_type(
+    operation_type: str,
+    body: str,
+    owned_account_suffixes: set[str],
+) -> str:
+    """Treat completed outbound transfers to third parties as expenses.
+
+    Transfers to an account owned by the user remain internal transfers.  If
+    the destination identifier is missing, keep the parser's neutral Transfer
+    result so the review queue asks the user instead of guessing.
+    """
+    text = normalize(body)
+    if operation_type != "Transfer" or OUTGOING_TRANSFER_PATTERN.search(text) is None:
+        return operation_type
+    destination = _destination_account_suffix(text)
+    if destination is None:
+        return operation_type
+    return "Transfer" if destination in owned_account_suffixes else "Expense"
 
 # Trusted financial senders that must remain available for the private bridge
 # even when an older paired device still has a cached allowlist.
@@ -280,13 +354,16 @@ def reparse_unlinked_mobile_messages(
     rows = query.order_by(MobileMessage.received_at, MobileMessage.id).limit(limit).all()
     parsed_rows = []
     inputs = []
+    owned_suffixes = _owned_account_suffixes(db, user.id)
     for message in rows:
         parsed = parse_financial_message(message.sender, message.body, _aware(message.received_at))
         if parsed is None:
             continue
         parsed_rows.append(message)
         inputs.append(ImportedOperationInput(
-            operation_type=parsed.operation_type,
+            operation_type=_owner_aware_operation_type(
+                parsed.operation_type, message.body, owned_suffixes,
+            ),
             description=parsed.description,
             amount=parsed.amount,
             currency=parsed.currency,
@@ -350,6 +427,7 @@ def refresh_incomplete_mobile_operations(
     refreshed = 0
     unresolved_ids = []
     refreshed_ids = []
+    owned_suffixes = _owned_account_suffixes(db, user.id)
     for operation in rows:
         try:
             received_at = datetime.fromisoformat(operation.transaction_date or "")
@@ -373,7 +451,9 @@ def refresh_incomplete_mobile_operations(
             continue
         operation.amount = detected_amount
         if parsed is not None:
-            operation.operation_type = parsed.operation_type
+            operation.operation_type = _owner_aware_operation_type(
+                parsed.operation_type, body or normalized_body, owned_suffixes,
+            )
             operation.description = parsed.description
             operation.currency = parsed.currency
             operation.card_last4 = parsed.card_last4
@@ -393,6 +473,39 @@ def refresh_incomplete_mobile_operations(
     }
 
 
+def reclassify_pending_outgoing_transfers(
+    *,
+    db: Session,
+    user: User,
+    since: date = date(2026, 11, 1),
+    until: date | None = None,
+    limit: int = 5000,
+) -> dict:
+    """Reclassify only unposted mobile drafts using the user's account list."""
+    query = (db.query(ImportedOperation)
+        .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
+        .filter(
+            ImportBatch.user_id == user.id,
+            ImportedOperation.status == "PENDING",
+            ImportedOperation.operation_type == "Transfer",
+            ImportedOperation.transaction_date >= since.isoformat(),
+        ))
+    if until is not None:
+        query = query.filter(ImportedOperation.transaction_date < (until + timedelta(days=1)).isoformat())
+    rows = query.order_by(ImportedOperation.id).limit(limit).all()
+    owned_suffixes = _owned_account_suffixes(db, user.id)
+    changed_ids = []
+    for operation in rows:
+        evidence = (operation.source_text or "").split(" | ", 3)
+        body = evidence[3] if len(evidence) == 4 else (operation.description or "").split(" · ", 1)[-1]
+        revised = _owner_aware_operation_type(operation.operation_type, body, owned_suffixes)
+        if revised != operation.operation_type:
+            operation.operation_type = revised
+            changed_ids.append(operation.id)
+    db.commit()
+    return {"checked": len(rows), "reclassified": len(changed_ids), "reclassified_ids": changed_ids}
+
+
 @router.post("/messages/reparse")
 def reparse_mobile_messages(
     limit: int = Query(default=500, ge=1, le=5000),
@@ -409,7 +522,10 @@ def reparse_mobile_messages(
     refreshed = refresh_incomplete_mobile_operations(
         db=db, user=user, since=since, until=until, limit=limit,
     )
-    return {**restored, "incomplete": refreshed}
+    reclassified = reclassify_pending_outgoing_transfers(
+        db=db, user=user, since=since, until=until, limit=limit,
+    )
+    return {**restored, "incomplete": refreshed, "outgoing_transfers": reclassified}
 
 
 @router.post("/messages/repair-incomplete")
@@ -424,6 +540,21 @@ def repair_incomplete_mobile_messages(
     if until is not None and until < since:
         raise HTTPException(status_code=400, detail="The end date must not precede the start date.")
     return refresh_incomplete_mobile_operations(
+        db=db, user=user, since=since, until=until, limit=limit,
+    )
+
+
+@router.post("/messages/reclassify-outgoing-transfers")
+def reclassify_outgoing_transfers(
+    limit: int = Query(default=5000, ge=1, le=5000),
+    since: date = Query(default=date(2026, 11, 1)),
+    until: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_active_user),
+):
+    if until is not None and until < since:
+        raise HTTPException(status_code=422, detail="until must be on or after since")
+    return reclassify_pending_outgoing_transfers(
         db=db, user=user, since=since, until=until, limit=limit,
     )
 
@@ -479,6 +610,7 @@ def ingest_messages(
     unparsed_messages = []
     duplicates = ignored = 0
     allowlist = set(_effective_sender_allowlist(device))
+    owned_suffixes = _owned_account_suffixes(db, device.user_id)
     for message in payload.messages:
         received_at = _aware(message.received_at).astimezone(UTC)
         if received_at > now + timedelta(minutes=10) or received_at < datetime(2010, 1, 1, tzinfo=UTC):
@@ -504,7 +636,9 @@ def ingest_messages(
             unparsed_messages.append((message, received_at, content_hash))
             continue
         accepted_inputs.append(ImportedOperationInput(
-            operation_type=parsed.operation_type,
+            operation_type=_owner_aware_operation_type(
+                parsed.operation_type, message.body, owned_suffixes,
+            ),
             description=parsed.description,
             amount=parsed.amount,
             currency=parsed.currency,
