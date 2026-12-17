@@ -83,6 +83,7 @@ def test_transfer_classification_uses_owned_source_and_destination_accounts():
     wadaie_withdrawal = "حوالة واردة محلية ب 500 SAR من *0018 Wadaie"
     anb_third_party = "Incoming Transfer Approved To:0015 Amount:SAR 507.69 Sender:شركة مواسم الهجرة المحدودة IBAN:9700 Bank:SAUDI NATIONAL BANK"
     broker_withdrawal = "إيداع حوالة واردة (سريع) من: ALKHABEER CAPITAL CO آيبان: 0018 مبلغ: SAR 86.47"
+    broker_funding = "حوالة صادرة محلية ب 500 SAR ل*0018 Wadaie"
 
     assert _owner_aware_operation_type("Transfer", own_account, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", third_party, owned) == "Expense"
@@ -93,6 +94,7 @@ def test_transfer_classification_uses_owned_source_and_destination_accounts():
     assert _owner_aware_operation_type("Transfer", wadaie_withdrawal, owned) == "Transfer"
     assert _owner_aware_operation_type("Transfer", anb_third_party, owned) == "Income"
     assert _owner_aware_operation_type("Transfer", broker_withdrawal, owned) == "Transfer"
+    assert _owner_aware_operation_type("Transfer", broker_funding, owned) == "Transfer"
     assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
 
 

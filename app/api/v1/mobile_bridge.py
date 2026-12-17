@@ -60,8 +60,9 @@ SOURCE_ACCOUNT_PATTERNS = (
         re.I,
     ),
 )
-OWNED_ASSET_SOURCE_PATTERN = re.compile(
-    r"\b(?:wadaie|abyan|stake|afaq|alkhabeer)\b|ودائع|أبيان|ابيان|آفاق|افاق|الخبير",
+OWNED_ASSET_TRANSFER_PATTERN = re.compile(
+    r"\b(?:wadaie|abyan|stake|afaq|alkhabeer|dinar|snb[ -]?capital|alinma[ -]?capital|alrajhi[ -]?capital)\b|"
+    r"ودائع|أبيان|ابيان|آفاق|افاق|الخبير|دينار|الأهلي كابيتال|الإنماء للاستثمار|الراجحي المالية",
     re.I,
 )
 
@@ -72,6 +73,13 @@ def _account_last4(value: str | None) -> str | None:
 
 
 def _owned_account_suffixes(db: Session, user_id: int) -> set[str]:
+    """Return bank-account suffixes only.
+
+    Portfolio and platform identifiers are intentionally excluded: matching a
+    third party's bank account by the same last four digits would create a
+    false internal transfer. Investment-platform transfers are recognized by
+    their institution names instead.
+    """
     suffixes = {
         suffix
         for (value,) in db.query(BankAccount.account_identifier).filter(BankAccount.user_id == user_id).all()
@@ -85,16 +93,6 @@ def _owned_account_suffixes(db: Session, user_id: int) -> set[str]:
         suffix
         for audit in audits
         for value in audit
-        if (suffix := _account_last4(value)) is not None
-    )
-    portfolio_identifiers = (db.query(Portfolio.account_identifier, Portfolio.portfolio_number)
-        .join(Entity, Entity.id == Portfolio.entity_id)
-        .filter(Entity.user_id == user_id)
-        .all())
-    suffixes.update(
-        suffix
-        for identifiers in portfolio_identifiers
-        for value in identifiers
         if (suffix := _account_last4(value)) is not None
     )
     return suffixes
@@ -132,13 +130,15 @@ def _owner_aware_operation_type(
     if operation_type != "Transfer":
         return operation_type
     if OUTGOING_TRANSFER_PATTERN.search(text) is not None:
+        if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
+            return operation_type
         destination = _destination_account_suffix(text)
         if destination is None:
             return operation_type
         return "Transfer" if destination in owned_account_suffixes else "Expense"
     if INCOMING_TRANSFER_PATTERN.search(text) is not None:
         source = _source_account_suffix(text)
-        if source is None or OWNED_ASSET_SOURCE_PATTERN.search(text) is not None:
+        if source is None or OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
