@@ -303,8 +303,6 @@ const arabic: Record<string, string> = {
   'Accounting':'المحاسبة',
   'Reporting':'التقارير',
   'Settings':'الإعدادات',
-  'Control Panel':'لوحة التحكم',
-  'Manage users, sessions, and password recovery.':'إدارة المستخدمين والجلسات واستعادة كلمات المرور.',
   'Executive Summary':'الملخص التنفيذي',
   'Stocks':'الأسهم',
   'Deposits':'الودائع',

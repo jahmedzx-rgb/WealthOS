@@ -209,8 +209,8 @@ def ready():
 
 @app.get("/")
 def root():
-    if settings.WEB_MODE and (FRONTEND_DIST / "index.html").is_file():
-        return FileResponse(FRONTEND_DIST / "index.html")
+    if settings.WEB_MODE:
+        return RedirectResponse("/home", status_code=307)
     return {
         "application": settings.APP_NAME,
         "status": "running",
@@ -218,9 +218,17 @@ def root():
     }
 
 
+@app.get("/home", include_in_schema=False)
+def wealthos_home():
+    home_file = FRONTEND_DIST / "home" / "index.html"
+    if settings.WEB_MODE and home_file.is_file():
+        return FileResponse(home_file)
+    return JSONResponse(status_code=503, content={"detail": "WealthOS frontend is unavailable."})
+
+
 @app.get("/cpanel", include_in_schema=False)
 def control_panel():
-    panel_file = FRONTEND_DIST / "control-panel.html"
+    panel_file = FRONTEND_DIST / "cpanel" / "index.html"
     if settings.WEB_MODE and panel_file.is_file():
         return FileResponse(panel_file)
     return JSONResponse(status_code=503, content={"detail": "Control panel is unavailable."})
@@ -229,6 +237,12 @@ def control_panel():
 @app.get("/admin", include_in_schema=False)
 def legacy_control_panel_redirect():
     return RedirectResponse("/cpanel", status_code=307)
+
+
+@app.get("/reset-password", include_in_schema=False)
+def legacy_password_reset_redirect(request: Request):
+    suffix = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(f"/home/reset-password{suffix}", status_code=307)
 
 
 @app.get("/{requested_path:path}", include_in_schema=False)
@@ -244,7 +258,12 @@ def web_frontend(requested_path: str):
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
     if requested_file.is_file():
         return FileResponse(requested_file)
-    index_file = FRONTEND_DIST / "index.html"
+    if requested_path == "home" or requested_path.startswith("home/"):
+        index_file = FRONTEND_DIST / "home" / "index.html"
+    elif requested_path == "cpanel" or requested_path.startswith("cpanel/"):
+        index_file = FRONTEND_DIST / "cpanel" / "index.html"
+    else:
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
     if index_file.is_file():
         return FileResponse(index_file)
     return JSONResponse(status_code=503, content={"detail": "Web frontend is unavailable."})

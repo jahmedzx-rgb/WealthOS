@@ -171,7 +171,7 @@ export default function AppRouter() {
     }
   }, [])
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/home">
       <ScrollToTop />
       <DocumentTitle />
       <BootstrapGate><BetaProfileInitializer />

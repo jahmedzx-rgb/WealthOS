@@ -8,8 +8,8 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       input: {
-        app: resolve(import.meta.dirname, 'index.html'),
-        controlPanel: resolve(import.meta.dirname, 'control-panel.html'),
+        app: resolve(import.meta.dirname, 'home/index.html'),
+        controlPanel: resolve(import.meta.dirname, 'cpanel/index.html'),
       },
       output: {
         codeSplitting: {

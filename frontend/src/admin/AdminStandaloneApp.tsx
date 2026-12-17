@@ -102,10 +102,10 @@ export default function AdminStandaloneApp() {
   }
 
   if (allowed === null) return <main className="standalone-state"><div className="brand-mark">W</div><p>{text.loading}</p></main>
-  if (!allowed) return <main className="standalone-state"><div className="brand-mark">W</div><h1>{text.forbidden}</h1>{notice && <p>{notice}</p>}<a href="/">{text.back}</a></main>
+  if (!allowed) return <main className="standalone-state"><div className="brand-mark">W</div><h1>{text.forbidden}</h1>{notice && <p>{notice}</p>}<a href="/home">{text.back}</a></main>
 
   return <main className="control-panel">
-    <header className="control-panel__header"><div className="control-panel__brand"><span className="brand-mark">W</span><div><small>PRIVATE ADMINISTRATION</small><strong>WealthOS</strong></div></div><a href="/">{text.back}</a></header>
+    <header className="control-panel__header"><div className="control-panel__brand"><span className="brand-mark">W</span><div><small>PRIVATE ADMINISTRATION</small><strong>WealthOS</strong></div></div><a href="/home">{text.back}</a></header>
     <section className="control-panel__intro"><div><p>SECURE CONTROL CENTER</p><h1>{text.title}</h1><span>{text.subtitle}</span></div><button type="button" onClick={() => void load()}>{text.refresh}</button></section>
     <section className="control-panel__metrics"><article><span>{text.users}</span><strong>{overview.total_users}</strong></article><article><span>{text.active}</span><strong>{overview.active_users}</strong></article><article><span>{text.sessions}</span><strong>{overview.active_sessions}</strong></article><article><span>{text.resets}</span><strong>{overview.pending_password_resets}</strong></article><article className={overview.email_configured ? 'ok' : 'warn'}><span>{text.email}</span><strong>{overview.email_configured ? text.ready : text.unavailable}</strong></article></section>
     <div className="control-panel__version">{overview.application} · {overview.version}</div>

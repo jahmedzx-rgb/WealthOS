@@ -250,7 +250,7 @@ def issue_password_reset(user_id: int, db: Session = Depends(get_db), admin: Use
         expires_at=now + timedelta(minutes=settings.PASSWORD_RESET_MINUTES),
     )
     db.add(reset)
-    reset_url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/reset-password?token={raw_token}"
+    reset_url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/home/reset-password?token={raw_token}"
     deliverable = "@" in user.email and not user.email.endswith(".invalid")
     delivery = _send_reset_email(user.email, user.username or user.full_name, reset_url) if deliverable else "NO_REAL_EMAIL"
     _audit(db, admin.id, user.id, "PASSWORD_RESET_ISSUED", {"delivery": delivery, "expires_minutes": settings.PASSWORD_RESET_MINUTES})
