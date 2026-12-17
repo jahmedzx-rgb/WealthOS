@@ -132,17 +132,20 @@ def _owner_aware_operation_type(
             return operation_type
         return "Transfer" if destination in owned_account_suffixes else "Expense"
     if INCOMING_TRANSFER_PATTERN.search(text) is not None:
-        source = _source_account_suffix(text)
-        if source is None or OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
+        if OWNED_ASSET_TRANSFER_PATTERN.search(text) is not None:
             return operation_type
         # The SMS sender is always the bank or wallet. A named commercial
-        # counterparty inside the message body is external even if its last
-        # four digits collide with one of the user's accounts.
+        # counterparty inside the message body is external. Classify it before
+        # looking for an account suffix because some banks omit or obfuscate
+        # the IBAN while the counterparty name remains authoritative.
         if EXPLICIT_BUSINESS_COUNTERPARTY_PATTERN.search(text) is not None or (
             "sender:" in text.lower()
             and any(marker in text.lower() for marker in ("شركة", "مؤسسة", "company", " co ", "llc", "ltd"))
         ):
             return "Income"
+        source = _source_account_suffix(text)
+        if source is None:
+            return operation_type
         return "Transfer" if source in owned_account_suffixes else "Income"
     return operation_type
 

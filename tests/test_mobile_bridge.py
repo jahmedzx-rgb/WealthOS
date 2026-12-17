@@ -226,6 +226,12 @@ def test_reclassification_accepts_two_digit_historical_year():
     assert db.get(ImportedOperation, operation.id).operation_type == "Income"
 
 
+def test_business_counterparty_is_income_even_when_iban_is_missing():
+    body = "Incoming Transfer Approved To:0015 Amount:SAR 507.69 Sender:شركة مواسم الهجرة المحدودة"
+
+    assert _owner_aware_operation_type("Transfer", body, {"9700"}) == "Income"
+
+
 def test_reclassification_does_not_skip_unknown_legacy_date_envelope():
     db = make_db()
     user = User(email="unknown-date@example.com", full_name="Unknown Date", is_active=True)
