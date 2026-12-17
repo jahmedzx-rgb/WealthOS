@@ -1,8 +1,10 @@
 import hashlib
+import html
 import secrets
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -50,7 +52,101 @@ class RecoveryCredentials(BaseModel):
     new_password: str = Field(min_length=12, max_length=256)
 
 
+class TestUserResetRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=12, max_length=256)
+
+
 DUMMY_PASSWORD_HASH = hash_secret("wealthos-constant-time-dummy-password")
+
+
+def _require_admin(request: Request, db: Session) -> User:
+    session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
+    if session is None:
+        raise HTTPException(status_code=401, detail={"key": "auth.required"})
+    user = db.query(User).filter(User.id == session.user_id, User.is_active.is_(True)).first()
+    if user is None or not user.is_admin or user.security_state_version != session.security_version:
+        raise HTTPException(status_code=403, detail={"key": "auth.admin_required"})
+    return user
+
+
+@router.get("/admin/testing-users", response_class=HTMLResponse)
+def testing_users_page(request: Request, db: Session = Depends(get_db)):
+    _require_web()
+    _require_admin(request, db)
+    users = db.query(User).filter(User.is_admin.is_(False)).order_by(User.id).all()
+    rows = "".join(
+        f'<option value="{user.id}">{html.escape(user.username or f"User {user.id}")}</option>'
+        for user in users
+    )
+    if not rows:
+        rows = '<option value="">No testing users found</option>'
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset="utf-8"><title>WealthOS | Testing users</title>
+<style>body{{font-family:system-ui;max-width:620px;margin:50px auto;padding:24px;color:#102a43}}label{{display:block;margin:16px 0 6px}}input,select,button{{width:100%;box-sizing:border-box;padding:12px;border:1px solid #c9d4df;border-radius:9px}}button{{margin-top:20px;background:#b8860b;color:white;font-weight:700;cursor:pointer}}pre{{white-space:pre-wrap;background:#f4f7fa;padding:14px;border-radius:9px}}</style></head><body>
+<h1>Reset testing user</h1><p>This permanently wipes only the selected non-admin account and creates a clean replacement.</p>
+<label>Existing testing account</label><select id="uid">{rows}</select>
+<label>New username</label><input id="username" value="tester_friend" autocomplete="off">
+<label>New temporary password</label><input id="password" type="password" autocomplete="new-password">
+<button id="reset">Wipe and reset account</button><pre id="result"></pre>
+<script>
+const csrf=decodeURIComponent((document.cookie.split('; ').find(v=>v.startsWith('__Host-wealthos-csrf='))||'=').split('=')[1]||'');
+document.getElementById('reset').onclick=async()=>{{
+ const id=document.getElementById('uid').value; if(!id) return;
+ const response=await fetch(`/api/v1/auth/admin/testing-users/${{id}}/reset`,{{method:'POST',credentials:'same-origin',headers:{{'content-type':'application/json','x-csrf-token':csrf}},body:JSON.stringify({{username:document.getElementById('username').value,password:document.getElementById('password').value}})}});
+ document.getElementById('result').textContent=JSON.stringify(await response.json(),null,2);
+}};
+</script></body></html>""")
+
+
+@router.post("/admin/testing-users/{user_id}/reset")
+def reset_testing_user(user_id: int, payload: TestUserResetRequest, request: Request, db: Session = Depends(get_db)):
+    _require_web()
+    _require_admin(request, db)
+    try:
+        validate_new_password(payload.password)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail={"key": "auth.password_weak"}) from error
+    normalized = normalize_username(payload.username)
+    target = db.query(User).filter(User.id == user_id, User.is_admin.is_(False)).with_for_update().first()
+    if target is None:
+        raise HTTPException(status_code=404, detail={"key": "auth.user_not_found"})
+    conflict = db.query(User).filter(User.username_normalized == normalized, User.id != target.id).first()
+    if conflict is not None:
+        raise HTTPException(status_code=409, detail={"key": "auth.username_taken"})
+    invite = db.query(WebInviteCode).filter(WebInviteCode.used_by_user_id == target.id).with_for_update().first()
+    if invite is None or invite.is_admin:
+        raise HTTPException(status_code=409, detail={"key": "auth.invite_invalid"})
+    invite.used_by_user_id = None
+    invite.used_at = None
+    db.flush()
+    db.query(User).filter(User.id == target.id).delete(synchronize_session=False)
+    db.flush()
+    recovery_code = generate_recovery_code()
+    replacement = User(
+        email=f"{secrets.token_hex(12)}@account.wealthos.invalid",
+        username=payload.username.strip(), username_normalized=normalized,
+        full_name=payload.username.strip(), password_hash=hash_secret(payload.password),
+        recovery_code_hash=hash_secret(normalize_recovery_code(recovery_code)),
+        preferred_language="ar", locale="ar", setup_completed=True,
+        local_data_acknowledged=True, is_active=True, is_admin=False,
+    )
+    db.add(replacement)
+    db.flush()
+    invite.used_by_user_id = replacement.id
+    invite.used_at = datetime.now(UTC)
+    for slot in range(1, settings.WEB_MAX_USERS + 1):
+        try:
+            with db.begin_nested():
+                db.add(WebRegistrationSlot(slot=slot, user_id=replacement.id))
+                db.flush()
+            break
+        except IntegrityError:
+            continue
+    else:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"key": "auth.registration_full"})
+    db.commit()
+    return {"username": replacement.username, "recovery_code": recovery_code, "wiped": True}
 
 
 def _require_web() -> None:
