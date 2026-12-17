@@ -26,12 +26,14 @@ import {
   ReceiptText,
   Coins,
   CalendarCheck2,
+  ShieldCheck,
 } from 'lucide-react'
 
 import { APP } from '../../config/app'
 import { loadUserProfile } from '../../pages/userProfile'
 import { useLanguage } from '../../context/LanguageContext'
 import { getPendingReviewSummary } from '../../services/importReviewService'
+import { getAccountProfile } from '../../services/accountService'
 import wealthosIcon from '../../../../assets/branding/wealthos-app-icon.svg'
 
 import './Sidebar.css'
@@ -99,6 +101,11 @@ const navigationItems = [
     icon: Settings,
     path: '/settings',
   },
+  {
+    label: 'Control Panel',
+    icon: ShieldCheck,
+    path: '/admin',
+  },
 ]
 
 const navigationSections = [
@@ -127,6 +134,8 @@ export default function Sidebar({
   const [currentTime, setCurrentTime] = useState(() => new Date())
   const [profile, setProfile] = useState(loadUserProfile)
   const [pendingReviewCount, setPendingReviewCount] = useState(0)
+  const [isAdmin, setIsAdmin] = useState(false)
+  useEffect(()=>{getAccountProfile().then(account=>setIsAdmin(account.is_admin)).catch(()=>setIsAdmin(false))},[])
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 60_000)
     const updateProfile = () => setProfile(loadUserProfile())
@@ -186,6 +195,8 @@ export default function Sidebar({
           {!collapsed&&<p>{t(section.label)}</p>}
           <div>{section.items.map((item) => {
           const Icon = item.icon
+
+          if (item.label === 'Control Panel' && !isAdmin) return null
 
           if (item.label === 'Investing') return <div className={`sidebar__group${investingOpen?' is-active':''}`} key={item.label}>
             <button className={`sidebar__group-toggle${investingOpen?' active':''}`} type="button" onClick={()=>setInvestingExpanded((expanded)=>!expanded)} aria-expanded={investingMenuOpen}><Icon size={18}/>{!collapsed&&<><span>{t('Investing')}</span><ChevronDown className={`sidebar__chevron ${investingMenuOpen?'is-open':''}`} size={14}/></>}</button>

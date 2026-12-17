@@ -47,6 +47,11 @@ export default function BootstrapGate({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState<'ar' | 'en'>(direction === 'rtl' ? 'ar' : 'en')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [emailResetPassword, setEmailResetPassword] = useState('')
+  const [emailResetConfirm, setEmailResetConfirm] = useState('')
+  const [emailResetRecovery, setEmailResetRecovery] = useState('')
+  const emailResetToken = new URLSearchParams(window.location.search).get('token') ?? ''
+  const isEmailReset = window.location.pathname === '/reset-password'
 
   const probe = useCallback(() => {
     const controller = new AbortController()
@@ -103,6 +108,25 @@ export default function BootstrapGate({ children }: { children: ReactNode }) {
       setSubmitting(false)
     }
   }
+
+  async function submitEmailReset(event: FormEvent) {
+    event.preventDefault();setError('')
+    if(!emailResetToken){setError(direction==='rtl'?'رابط الاستعادة غير مكتمل.':'The reset link is incomplete.');return}
+    if(emailResetPassword!==emailResetConfirm){setError(direction==='rtl'?'كلمتا المرور غير متطابقتين.':'Passwords do not match.');return}
+    setSubmitting(true)
+    try{
+      const response=await fetch(`${API}/auth/password-reset/email`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:emailResetToken,new_password:emailResetPassword})})
+      const payload=await response.json().catch(()=>null) as {recovery_code?:string;detail?:{key?:string}}|null
+      if(!response.ok)throw new Error(payload?.detail?.key??'reset_failed')
+      setEmailResetRecovery(payload?.recovery_code??'')
+    }catch{setError(direction==='rtl'?'الرابط غير صالح أو منتهي. اطلب رابطًا جديدًا من المدير.':'This link is invalid or expired. Ask the administrator for a new one.')}finally{setSubmitting(false)}
+  }
+
+  if(isEmailReset)return <main className="setup-wizard" dir={direction}><form className="setup-wizard__card" onSubmit={submitEmailReset}>
+    <header><img className="setup-wizard__brand" src={wealthosIcon} alt="WealthOS"/><div><small>SECURE ACCOUNT RECOVERY</small><h1>{direction==='rtl'?'تعيين كلمة مرور جديدة':'Set a new password'}</h1></div></header>
+    <div className="setup-wizard__body">{emailResetRecovery?<><p>{direction==='rtl'?'تم تحديث كلمة المرور. احفظ رمز الاسترداد الجديد في مكان آمن.':'Your password was updated. Save the new recovery code somewhere safe.'}</p><div className="setup-wizard__notice"><strong dir="ltr">{emailResetRecovery}</strong></div></>:<><label>{direction==='rtl'?'كلمة المرور الجديدة':'New password'}<input type="password" minLength={12} autoComplete="new-password" value={emailResetPassword} onChange={event=>setEmailResetPassword(event.target.value)} required/></label><label>{direction==='rtl'?'تأكيد كلمة المرور':'Confirm password'}<input type="password" minLength={12} autoComplete="new-password" value={emailResetConfirm} onChange={event=>setEmailResetConfirm(event.target.value)} required/></label>{error&&<p className="setup-wizard__error">{error}</p>}</>}</div>
+    <footer>{emailResetRecovery?<a href="/">{direction==='rtl'?'المتابعة إلى WealthOS':'Continue to WealthOS'}</a>:<button type="submit" disabled={submitting}>{submitting?(direction==='rtl'?'جارٍ التحديث…':'Updating…'):(direction==='rtl'?'تحديث كلمة المرور':'Update password')}</button>}</footer>
+  </form></main>
 
   if (mode === 'local') return <SetupGate>{children}</SetupGate>
   if (mode === 'ready') return children

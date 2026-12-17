@@ -139,7 +139,7 @@ async def security_controls(request: Request, call_next):
         "/api/v1/account/unlock",
         "/api/v1/account/recover",
     }
-    public_web_paths = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/recover", "/api/v1/mobile/pairings/claim"}
+    public_web_paths = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/recover", "/api/v1/auth/password-reset/email", "/api/v1/mobile/pairings/claim"}
     mobile_device_paths = ("/api/v1/mobile/messages/", "/api/v1/mobile/device/")
     if request.url.path.startswith("/api/v1/"):
         if settings.WEB_MODE:

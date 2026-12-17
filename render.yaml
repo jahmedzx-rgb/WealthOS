@@ -15,9 +15,9 @@ services:
       - key: WEB_MODE
         value: "true"
       - key: APP_VERSION
-        value: 0.2.0-beta.1
+        value: 0.2.0-beta.2
       - key: MIGRATION_HEAD
-        value: a4f92c7d1e80
+        value: b6c14e9f3a02
       - key: WEB_SESSION_HOURS
         value: "12"
       - key: WEB_MAX_USERS
@@ -35,6 +35,12 @@ services:
       - key: WEB_ADMIN_INVITE_CODE
         sync: false
       - key: WEB_INVITE_CODES
+        sync: false
+      - key: PUBLIC_BASE_URL
+        value: https://wealthos-web-beta.onrender.com
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
         sync: false
 
 databases:

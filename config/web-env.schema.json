@@ -36,7 +36,7 @@
       "description": "Owner-approved Web Beta version; never historical Windows Beta 0.1.0."
     },
     "MIGRATION_HEAD": {
-      "const": "f0a64b8d3e72"
+      "const": "b6c14e9f3a02"
     },
     "WEB_SESSION_HOURS": {
       "const": "12"
@@ -86,6 +86,20 @@
     "WEB_INVITE_CODES": {
       "type": "string",
       "description": "Optional after setup. Initially, two unique one-time tester invite codes, each at least 16 characters, comma-separated."
+    },
+    "PUBLIC_BASE_URL": {
+      "type": "string"
+    },
+    "RESEND_API_KEY": {
+      "type": ["string", "null"],
+      "description": "Optional HTTPS email API credential."
+    },
+    "EMAIL_FROM": {
+      "type": ["string", "null"]
+    },
+    "PASSWORD_RESET_MINUTES": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
     }
   }
 }

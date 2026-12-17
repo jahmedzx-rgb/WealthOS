@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     WEB_MAX_USERS: int = 3
     COOKIE_SECURE: bool = True
     TRUSTED_HOSTS: str = "localhost,127.0.0.1,testserver"
+    PUBLIC_BASE_URL: str = "http://localhost:8000"
+    RESEND_API_KEY: str | None = None
+    EMAIL_FROM: str | None = None
+    PASSWORD_RESET_MINUTES: int = 30
     # Temporary historical reconstruction switch. Disable after the replay.
     HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES: bool = False
 
