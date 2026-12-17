@@ -44,7 +44,7 @@ OUTGOING_TRANSFER_PATTERN = re.compile(
     re.I,
 )
 DESTINATION_ACCOUNT_PATTERNS = (
-    re.compile(r"(?:إلى|الى|ل)\s*(?:حساب\s*)?[:：]?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
+    re.compile(r"(?:إلى|الى|ل)\s*ـ*(?:حساب\s*)?[:：]?\s*[*xX•·\s]*([0-9]{4})\b", re.I),
     re.compile(r"\bto\s*:?\s*(?:account\s*)?[*xX•·\s]*([0-9]{4})\b", re.I),
 )
 
@@ -550,7 +550,7 @@ def reclassify_outgoing_transfers(
     since: date = Query(default=date(2026, 11, 1)),
     until: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    user: User = Depends(current_active_user),
+    user: User = Depends(current_user),
 ):
     if until is not None and until < since:
         raise HTTPException(status_code=422, detail="until must be on or after since")
