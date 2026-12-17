@@ -49,7 +49,6 @@ const LoansAccountingPage=lazy(()=>import('./pages/LoansAccountingPage'))
 const DigitalWalletsPage=lazy(()=>import('./pages/DigitalWalletsPage'))
 const CreditCardPaymentHistoryPage=lazy(()=>import('./pages/CreditCardPaymentHistoryPage'))
 const AnalyticsPage=lazy(()=>import('./pages/AnalyticsPage'))
-const AdminControlPanelPage=lazy(()=>import('./pages/AdminControlPanelPage'))
 
 const routePrefetchers: Array<[RegExp, () => Promise<unknown>]> = [
   [/^\/$/, () => import('./pages/PortfolioDashboardPage')],
@@ -125,7 +124,6 @@ const PAGE_TITLES: Array<[RegExp, string]> = [
   [/^\/settings\/data-account\/?$/, 'Data & Account'],
   [/^\/settings\/mobile-connections\/?$/, 'Mobile Connections'],
   [/^\/settings\/?$/, 'Settings'],
-  [/^\/admin\/?$/, 'Control Panel'],
 ]
 
 function DocumentTitle() {
@@ -240,7 +238,6 @@ export default function AppRouter() {
           <Route path="/settings/currencies" element={<CurrencySettingsPage />} />
           <Route path="/settings/data-account" element={<DataAccountSettingsPage />} />
           <Route path="/settings/mobile-connections" element={<MobileConnectionsPage />} />
-          <Route path="/admin" element={<AdminControlPanelPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

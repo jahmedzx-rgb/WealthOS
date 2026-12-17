@@ -218,6 +218,19 @@ def root():
     }
 
 
+@app.get("/cpanel", include_in_schema=False)
+def control_panel():
+    panel_file = FRONTEND_DIST / "control-panel.html"
+    if settings.WEB_MODE and panel_file.is_file():
+        return FileResponse(panel_file)
+    return JSONResponse(status_code=503, content={"detail": "Control panel is unavailable."})
+
+
+@app.get("/admin", include_in_schema=False)
+def legacy_control_panel_redirect():
+    return RedirectResponse("/cpanel", status_code=307)
+
+
 @app.get("/{requested_path:path}", include_in_schema=False)
 def web_frontend(requested_path: str):
     if not settings.WEB_MODE:

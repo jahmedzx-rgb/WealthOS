@@ -10,13 +10,15 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.v1.account import current_user
 from app.core.models.user import User
 from app.core.settings import settings
 from app.database.engine import get_db
-from app.security.models import AdminAuditLog, PasswordResetToken, WebSessionRecord
+from app.security.local_lock import hash_secret
+from app.security.models import AdminAuditLog, PasswordResetToken, WebRegistrationSlot, WebSessionRecord
 from app.security.web_auth import normalize_username, revoke_user_sessions
 
 
@@ -45,6 +47,27 @@ class AdminUserUpdate(BaseModel):
             raise ValueError("auth.email_invalid")
         return cleaned
 
+
+class AdminUserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    full_name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=5, max_length=255)
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or any(character.isspace() for character in cleaned):
+            raise ValueError("auth.username_invalid")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned.count("@") != 1 or "." not in cleaned.rsplit("@", 1)[1]:
+            raise ValueError("auth.email_invalid")
+        return cleaned
 
 def require_admin(user: User = Depends(current_user)) -> User:
     if not user.is_admin:
@@ -121,6 +144,51 @@ def overview(db: Session = Depends(get_db), _admin: User = Depends(require_admin
 @router.get("/users")
 def list_users(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
     return [_user_payload(user) for user in db.query(User).order_by(User.is_admin.desc(), User.id).all()]
+
+
+@router.post("/users", status_code=201)
+def create_user(payload: AdminUserCreate, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    normalized = normalize_username(payload.username)
+    if db.query(User).filter(User.username_normalized == normalized).first() is not None:
+        raise HTTPException(status_code=409, detail={"key": "auth.username_taken"})
+    if db.query(User).filter(User.email == payload.email).first() is not None:
+        raise HTTPException(status_code=409, detail={"key": "auth.email_taken"})
+    user = User(
+        username=payload.username,
+        username_normalized=normalized,
+        full_name=payload.full_name.strip(),
+        email=payload.email,
+        password_hash=hash_secret(secrets.token_urlsafe(48)),
+        setup_completed=True,
+        local_data_acknowledged=True,
+        is_active=True,
+        is_admin=False,
+    )
+    db.add(user)
+    try:
+        db.flush()
+        reserved = False
+        for slot in range(1, settings.WEB_MAX_USERS + 1):
+            try:
+                with db.begin_nested():
+                    db.add(WebRegistrationSlot(slot=slot, user_id=user.id))
+                    db.flush()
+                reserved = True
+                break
+            except IntegrityError:
+                continue
+        if not reserved:
+            raise HTTPException(status_code=409, detail={"key": "auth.registration_full"})
+        _audit(db, admin.id, user.id, "USER_CREATED", {"username": user.username, "email": user.email})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"key": "auth.username_taken"}) from error
+    db.refresh(user)
+    return _user_payload(user)
 
 
 @router.patch("/users/{user_id}")

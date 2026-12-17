@@ -104,7 +104,7 @@ const navigationItems = [
   {
     label: 'Control Panel',
     icon: ShieldCheck,
-    path: '/admin',
+    path: '/cpanel',
   },
 ]
 
@@ -197,6 +197,8 @@ export default function Sidebar({
           const Icon = item.icon
 
           if (item.label === 'Control Panel' && !isAdmin) return null
+
+          if (item.label === 'Control Panel') return <a href="/cpanel" key={item.label}><Icon size={18}/>{!collapsed&&<span>{t(item.label)}</span>}</a>
 
           if (item.label === 'Investing') return <div className={`sidebar__group${investingOpen?' is-active':''}`} key={item.label}>
             <button className={`sidebar__group-toggle${investingOpen?' active':''}`} type="button" onClick={()=>setInvestingExpanded((expanded)=>!expanded)} aria-expanded={investingMenuOpen}><Icon size={18}/>{!collapsed&&<><span>{t('Investing')}</span><ChevronDown className={`sidebar__chevron ${investingMenuOpen?'is-open':''}`} size={14}/></>}</button>

@@ -7,6 +7,7 @@ export type PasswordResetDelivery={delivery:'SENT'|'NOT_CONFIGURED'|'NO_REAL_EMA
 
 export const getAdminOverview=()=>apiGet<AdminOverview>('/admin/overview')
 export const getAdminUsers=()=>apiGet<AdminUser[]>('/admin/users')
+export const createAdminUser=(user:Pick<AdminUser,'username'|'full_name'|'email'>)=>apiPost<AdminUser>('/admin/users',user)
 export const updateAdminUser=(id:number,user:Pick<AdminUser,'username'|'full_name'|'email'|'is_active'>)=>apiPatch<AdminUser>(`/admin/users/${id}`,user)
 export const sendAdminPasswordReset=(id:number)=>apiPost<PasswordResetDelivery>(`/admin/users/${id}/password-reset`,{})
 export const revokeAdminUserSessions=(id:number)=>apiPost<{revoked:boolean}>(`/admin/users/${id}/revoke-sessions`,{})
