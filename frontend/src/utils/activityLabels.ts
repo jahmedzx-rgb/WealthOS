@@ -114,7 +114,7 @@ export function activityDetail(activity:ActivityLike & {return_status?:'ACCRUED'
   else if(reference?.startsWith('credit-card-adjustment:'))label='Credit Card Balance Adjustment'
   else if(reference?.startsWith('credit-card:'))label='Credit Card'
   else if(reference?.startsWith('bank-account:'))label='Bank Account'
-  else if(reference?.startsWith('security:'))label='Investment Trade'
+  else if(reference?.startsWith('security:')||(reference?.startsWith('portfolio:')&&reference.includes(':security:')))label='Investment Trade'
   else if(reference?.startsWith('accounting-reclassification:'))label='Accounting Reclassification'
   if(language!=='ar')return label
   if(label==='Investment Channel Created')return'تم إنشاء قناة استثمارية'

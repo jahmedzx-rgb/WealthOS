@@ -92,6 +92,15 @@ def test_daily_deposit_closure_is_a_neutral_transfer_not_income():
     assert "reference.startsWith('deposit-withdrawal:')" in RECENT_ACTIVITY
 
 
+def test_security_trades_are_neutral_trade_activity_not_expenses():
+    """Buying or selling a security moves value inside wealth; it is not consumption."""
+    trade_reference = "reference.startsWith('portfolio:')&&reference.includes(':security:')"
+    assert trade_reference in ACTIVITY_PAGE
+    assert trade_reference in RECENT_ACTIVITY
+    assert "investmentTrade?'Trade'" in ACTIVITY_PAGE
+    assert "'Expense','Trade','Accrued Return'" in ACTIVITY_PAGE
+
+
 def test_deposit_returns_switch_from_accrued_to_income_after_closure():
     assert "item.return_status==='REALIZED'" in ACTIVITY_PAGE
     assert "depositReturn&&!realizedReturn" in ACTIVITY_PAGE
