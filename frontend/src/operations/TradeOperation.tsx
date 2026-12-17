@@ -37,7 +37,7 @@ function matchImportedSecurity(text: string, securities: SecurityLookup[]) {
         .filter((value): value is string => Boolean(value))
         .some(value => value.toUpperCase() === explicitSymbol),
     )
-    if (exact) return exact
+    return exact
   }
 
   const lowerText = text.toLowerCase()
