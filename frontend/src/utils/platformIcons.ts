@@ -12,6 +12,7 @@ const platformIconUrls: Record<string, string> = {
   SUKUK: '/platforms/sukuk.ico',
   TAMRA: '/platforms/tamra.ico',
   TARMEEZ: '/platforms/tarmeez.png',
+  WADAIE: '/platforms/wadaie.svg',
 }
 
 export const getPlatformIconUrl = (code: string) => platformIconUrls[code]
