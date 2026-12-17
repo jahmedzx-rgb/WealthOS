@@ -17,7 +17,7 @@ from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
 from app.document_imports.models import ImportBatch, ImportedOperation
-from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
+from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
@@ -75,26 +75,17 @@ def _account_last4(value: str | None) -> str | None:
 def _owned_account_suffixes(db: Session, user_id: int) -> set[str]:
     """Return bank-account suffixes only.
 
-    Portfolio and platform identifiers are intentionally excluded: matching a
-    third party's bank account by the same last four digits would create a
-    false internal transfer. Investment-platform transfers are recognized by
-    their institution names instead.
+    Portfolio identifiers and correction-history values are intentionally
+    excluded: matching a third party's account by the same last four digits
+    would create a false internal transfer. The current bank-account register
+    is the ownership source of truth; investment-platform transfers are
+    recognized by their institution names instead.
     """
     suffixes = {
         suffix
         for (value,) in db.query(BankAccount.account_identifier).filter(BankAccount.user_id == user_id).all()
         if (suffix := _account_last4(value)) is not None
     }
-    audits = db.query(
-        BankAccountIdentifierAudit.previous_last4,
-        BankAccountIdentifierAudit.new_last4,
-    ).filter(BankAccountIdentifierAudit.user_id == user_id).all()
-    suffixes.update(
-        suffix
-        for audit in audits
-        for value in audit
-        if (suffix := _account_last4(value)) is not None
-    )
     return suffixes
 
 
