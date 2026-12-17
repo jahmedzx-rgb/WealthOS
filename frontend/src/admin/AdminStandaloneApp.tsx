@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import wealthosIcon from '../../../assets/branding/wealthos-app-icon.svg'
+
 import { getAccountProfile } from '../services/accountService'
 import {
   getAdminAuditLog,
@@ -104,8 +106,8 @@ export default function AdminStandaloneApp() {
     finally { setBusy(null) }
   }
 
-  if (allowed === null) return <main className="standalone-state"><div className="brand-mark">W</div><p>{text.loading}</p></main>
-  if (!allowed) return <main className="standalone-state"><div className="brand-mark">W</div><h1>{text.forbidden}</h1>{notice && <p>{notice}</p>}<a href="/home">{text.back}</a></main>
+  if (allowed === null) return <main className="standalone-state"><img className="brand-mark" src={wealthosIcon} alt="WealthOS"/><p>{text.loading}</p></main>
+  if (!allowed) return <main className="standalone-state"><img className="brand-mark" src={wealthosIcon} alt="WealthOS"/><h1>{text.forbidden}</h1>{notice && <p>{notice}</p>}<a href="/home">{text.back}</a></main>
 
   const toolGroups = [
     { title: ar ? 'إدارة الحسابات' : 'ACCOUNT MANAGEMENT', tools: [
@@ -123,7 +125,7 @@ export default function AdminStandaloneApp() {
   ]
 
   return <div className="cpanel" id="top">
-    <header className="cpanel__masthead"><div className="cpanel__logo"><span>W</span><strong>WealthOS</strong><em>cPanel</em></div><div className="cpanel__account"><span>{operator.username}</span><a href="/home">{text.back}</a></div></header>
+    <header className="cpanel__masthead"><div className="cpanel__logo"><img src={wealthosIcon} alt="WealthOS"/><strong>WealthOS</strong><em>cPanel</em></div><div className="cpanel__account"><span>{operator.username}</span><a href="/home">{text.back}</a></div></header>
     <nav className="cpanel__nav"><a href="#top">HOME</a><a href="#users">USERS</a><a href="#create-user">ACCESS</a><a href="#audit">SECURITY</a><button type="button" onClick={() => void load()}>{text.refresh.toUpperCase()}</button></nav>
     <div className="cpanel__layout">
       <main className="cpanel__main">
