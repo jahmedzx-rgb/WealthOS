@@ -38,7 +38,18 @@
 .review-queue__table td { padding: .62rem .5rem; border-bottom: 1px solid var(--border-primary); vertical-align: middle; }
 .review-queue__table tbody tr:last-child td { border-bottom: 0; }
 .review-queue__table tbody tr:hover td { background: color-mix(in srgb, var(--surface-secondary) 72%, transparent); }
-.review-queue__table .review-queue__reference { margin: 0; padding: .18rem .42rem; font-size: .66rem; letter-spacing: .03em; }
+.review-queue__table .review-queue__reference {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: .77rem;
+  font-weight: 700;
+  letter-spacing: normal;
+}
 .review-queue__type { display: block; color: var(--text-primary); font-size: .77rem; }
 .review-queue__amount { display: block; color: var(--text-primary); font-size: .79rem; white-space: nowrap; }
 .review-queue__table time { display: block; color: var(--text-secondary); font-size: .73rem; line-height: 1.45; }
