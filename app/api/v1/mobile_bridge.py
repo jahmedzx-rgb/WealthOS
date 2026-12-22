@@ -850,14 +850,24 @@ def ingest_message_history(
 @router.post("/messages/post-confirmed-distributions")
 def post_confirmed_distributions(
     since: date = Query(default=date(2026, 11, 1)),
+    until: date | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     """Post exact broker-SMS dividend receipts into the brokerage ledger."""
+    filters = [
+        MobileMessage.user_id == user.id,
+        MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+        MobileMessage.sender.ilike("%Abyan Trade%"),
+    ]
+    if until is not None:
+        if until < since:
+            raise HTTPException(status_code=422, detail="The end date cannot precede the start date.")
+        filters.append(
+            MobileMessage.received_at < datetime.combine(until + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+        )
     rows = (db.query(MobileMessage)
-        .filter(MobileMessage.user_id == user.id,
-                MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
-                MobileMessage.sender.ilike("%Abyan Trade%"))
+        .filter(*filters)
         .order_by(MobileMessage.received_at, MobileMessage.id)
         .all())
     service = DistributionTrackingService(db, user.id)
