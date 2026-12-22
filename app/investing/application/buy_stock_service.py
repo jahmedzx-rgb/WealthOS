@@ -16,6 +16,7 @@ from app.investing.repositories.trade_repository import TradeRepository
 from app.investing.services.position_service import PositionService
 from app.investing.models.portfolio import Portfolio
 from app.core.balance_policy import has_insufficient_balance
+from app.investing.services.option_contract import contract_multiplier
 
 
 class BuyStockService:
@@ -66,7 +67,13 @@ class BuyStockService:
             trade_date=trade_date,
         )
 
-        gross_cost = quantity * price
+        multiplier = contract_multiplier(security.security_type)
+        current_position = self.position_service.get_position(portfolio_id, security_id)
+        closing_short_option = (
+            security.security_type == "OPTION"
+            and current_position["quantity"] < Decimal("0")
+        )
+        gross_cost = quantity * price * multiplier
         total_cost = gross_cost + commission
 
         if has_insufficient_balance(portfolio.cash_balance, total_cost):
@@ -75,12 +82,23 @@ class BuyStockService:
             )
         portfolio.cash_balance -= total_cost
 
-        position = self.position_service.update_buy(
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            quantity=quantity,
-            price=price,
-        )
+        if closing_short_option:
+            if quantity > abs(current_position["quantity"]):
+                raise ValueError("Buy quantity exceeds the open short option contracts.")
+            opening_premium = quantity * current_position["average_cost"] * multiplier
+            position = self.position_service.close_short_option(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=quantity,
+            )
+        else:
+            opening_premium = Decimal("0")
+            position = self.position_service.update_buy(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=quantity,
+                price=price,
+            )
 
         investment_account = (
             self.investment_account_resolver.resolve(
@@ -93,29 +111,32 @@ class BuyStockService:
             .get_brokerage_cash_account()
         )
         fee_account = self.investment_account_resolver.account_resolver.get_by_code(5610)
+        gain_account = self.investment_account_resolver.account_resolver.get_realized_gain_account()
+        loss_account = self.investment_account_resolver.account_resolver.get_realized_loss_account()
 
         display_name = security.name.removesuffix(" Fund") if security.security_type == "REIT" else security.name
+        if closing_short_option:
+            realized_gain_loss = opening_premium - gross_cost
+            lines = [
+                JournalLineInput(account_id=investment_account.id, debit=opening_premium, credit=Decimal("0.00")),
+                *([JournalLineInput(account_id=fee_account.id, debit=commission, credit=Decimal("0.00"))] if commission else []),
+                JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=total_cost),
+            ]
+            if realized_gain_loss > 0:
+                lines.append(JournalLineInput(account_id=gain_account.id, debit=Decimal("0.00"), credit=realized_gain_loss))
+            elif realized_gain_loss < 0:
+                lines.append(JournalLineInput(account_id=loss_account.id, debit=-realized_gain_loss, credit=Decimal("0.00")))
+        else:
+            lines = [
+                JournalLineInput(account_id=investment_account.id, debit=gross_cost, credit=Decimal("0.00")),
+                *([JournalLineInput(account_id=fee_account.id, debit=commission, credit=Decimal("0.00"))] if commission else []),
+                JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=total_cost),
+            ]
         entry = self.ledger.post(
             user_id=self.user_id,
-            description=f"Buy · {display_name} · {format(quantity.normalize(), 'f')} Units",
+            description=f"{'Buy to close' if closing_short_option else 'Buy'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
             transaction_date=trade_date,
-            lines=[
-                JournalLineInput(
-                    account_id=investment_account.id,
-                    debit=gross_cost,
-                    credit=Decimal("0.00"),
-                ),
-                *([JournalLineInput(
-                    account_id=fee_account.id,
-                    debit=commission,
-                    credit=Decimal("0.00"),
-                )] if commission else []),
-                JournalLineInput(
-                    account_id=cash_account.id,
-                    debit=Decimal("0.00"),
-                    credit=total_cost,
-                ),
-            ],
+            lines=lines,
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",
         )
 

@@ -116,14 +116,15 @@ export default function TradeOperation() {
   const [newPortfolioNumber,setNewPortfolioNumber]=useState('')
   const [creatingPortfolio,setCreatingPortfolio]=useState(false)
   const selectedBroker=brokers.find(item=>item.id===Number(brokerId))
-  const enteredTradeValue=Number(quantity||0)*Number(price||0)
+  const selectedSecurity=securities.find(item=>item.id===Number(securityId))
+  const contractMultiplier=selectedSecurity?.security_type==='OPTION'?100:1
+  const enteredTradeValue=Number(quantity||0)*Number(price||0)*contractMultiplier
   const feeRate=Number(selectedBroker?.commission_rate??0)/100
   const vatRate=Number(selectedBroker?.commission_tax_rate??0)/100
-  const selectedSecurity=securities.find(item=>item.id===Number(securityId))
   const taxableFeeRate=selectedSecurity?.currency_code==='SAR'?Math.max(feeRate-.0005,0):feeRate
   const combinedFeeRate=feeRate+taxableFeeRate*vatRate
   const netTradeValue=priceIncludesFees&&combinedFeeRate>0?enteredTradeValue/(1+combinedFeeRate):enteredTradeValue
-  const effectiveUnitPrice=Number(quantity)>0?netTradeValue/Number(quantity):Number(price||0)
+  const effectiveUnitPrice=Number(quantity)>0?netTradeValue/(Number(quantity)*contractMultiplier):Number(price||0)
   const roundMoney=(value:number)=>Math.round((value+Number.EPSILON)*100)/100
   const baseCommission=roundMoney(netTradeValue*feeRate)
   const commissionTax=roundMoney(netTradeValue*taxableFeeRate*vatRate)

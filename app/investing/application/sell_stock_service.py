@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.accounting.schemas.journal import JournalLineInput
@@ -14,6 +15,9 @@ from app.investing.services.sale_calculation_service import (
 )
 from app.investing.models.portfolio import Portfolio
 from app.investing.repositories.security_repository import SecurityRepository
+from app.investing.models.position import Position
+from app.investing.models.security import Security
+from app.investing.services.option_contract import contract_multiplier, option_contract_parts
 
 
 class SellStockService:
@@ -37,11 +41,6 @@ class SellStockService:
         commission: Decimal,
         trade_date: datetime,
     ):
-        position = self.position_service.validate_sell(
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            quantity=quantity,
-        )
         portfolio = self.db.query(Portfolio).filter(Portfolio.id == portfolio_id).with_for_update().one()
         security = self.security_repository.get(security_id)
         if security is None:
@@ -51,19 +50,67 @@ class SellStockService:
                 f"{security.name} trades in {security.currency_code} and cannot be sold through a {portfolio.base_currency.code} portfolio. Select its original compatible portfolio."
             )
 
-        sale = self.sale_calculation.calculate(
-            average_cost=position.average_cost,
-            sell_quantity=quantity,
-            sell_price=price,
-            commission=commission,
+        current_position = self.position_service.get_position(portfolio_id, security_id)
+        opening_short_option = (
+            security.security_type == "OPTION"
+            and current_position["quantity"] <= Decimal("0")
         )
-        portfolio.cash_balance += sale["net_proceeds"]
+        multiplier = contract_multiplier(security.security_type)
 
-        self.position_service.update_sell(
-            portfolio_id=portfolio_id,
-            security_id=security_id,
-            quantity=quantity,
-        )
+        if opening_short_option:
+            contract = option_contract_parts(security.symbol)
+            if contract is None or contract[1] != "CALL":
+                raise ValueError("Only covered call option sales can open a short option position.")
+            underlying_symbol = contract[0]
+            underlying = self.db.query(Security).filter(
+                func.upper(Security.symbol) == underlying_symbol.upper()
+            ).first()
+            underlying_position = None if underlying is None else self.db.query(Position).filter(
+                Position.portfolio_id == portfolio_id,
+                Position.security_id == underlying.id,
+            ).first()
+            total_short_contracts = abs(current_position["quantity"]) + quantity
+            required_shares = total_short_contracts * multiplier
+            owned_shares = Decimal("0") if underlying_position is None else underlying_position.quantity
+            if owned_shares < required_shares:
+                raise ValueError(
+                    f"Covered call requires {required_shares.normalize()} {underlying_symbol} shares; "
+                    f"the portfolio owns {owned_shares.normalize()}."
+                )
+            gross_proceeds = quantity * price * multiplier
+            net_proceeds = gross_proceeds - commission
+            sale = {
+                "cost_basis": Decimal("0"),
+                "gross_proceeds": gross_proceeds,
+                "net_proceeds": net_proceeds,
+                "realized_gain_loss": Decimal("0"),
+            }
+            position = self.position_service.update_short_option(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=quantity,
+                price=price,
+            )
+        else:
+            position = self.position_service.validate_sell(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=quantity,
+            )
+            sale = self.sale_calculation.calculate(
+                average_cost=position.average_cost,
+                sell_quantity=quantity,
+                sell_price=price,
+                commission=commission,
+                multiplier=multiplier,
+            )
+            self.position_service.update_sell(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=quantity,
+            )
+
+        portfolio.cash_balance += sale["net_proceeds"]
 
         trade = self.trade_repository.create_trade(
             portfolio_id=portfolio_id,
@@ -87,19 +134,28 @@ class SellStockService:
 
         display_name = security.name.removesuffix(" Fund") if security.security_type == "REIT" else security.name
         gross_gain_loss = sale["gross_proceeds"] - sale["cost_basis"]
-        lines = [
-            JournalLineInput(account_id=cash_account.id, debit=sale["net_proceeds"], credit=Decimal("0.00")),
-            JournalLineInput(account_id=investment_account.id, debit=Decimal("0.00"), credit=sale["cost_basis"]),
-        ]
+        lines = [JournalLineInput(account_id=cash_account.id, debit=sale["net_proceeds"], credit=Decimal("0.00"))]
+        if opening_short_option:
+            lines.append(JournalLineInput(
+                account_id=investment_account.id,
+                debit=Decimal("0.00"),
+                credit=sale["gross_proceeds"],
+            ))
+        else:
+            lines.append(JournalLineInput(
+                account_id=investment_account.id,
+                debit=Decimal("0.00"),
+                credit=sale["cost_basis"],
+            ))
         if commission:
             lines.append(JournalLineInput(account_id=fee_account.id, debit=commission, credit=Decimal("0.00")))
-        if gross_gain_loss > 0:
+        if not opening_short_option and gross_gain_loss > 0:
             lines.append(JournalLineInput(account_id=gain_account.id, debit=Decimal("0.00"), credit=gross_gain_loss))
-        elif gross_gain_loss < 0:
+        elif not opening_short_option and gross_gain_loss < 0:
             lines.append(JournalLineInput(account_id=loss_account.id, debit=-gross_gain_loss, credit=Decimal("0.00")))
         entry = self.ledger.post(
             user_id=self.user_id,
-            description=f"Sell · {display_name} · {format(quantity.normalize(), 'f')} Units",
+            description=f"{'Sell to open covered call' if opening_short_option else 'Sell'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
             transaction_date=trade_date,
             lines=lines,
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",

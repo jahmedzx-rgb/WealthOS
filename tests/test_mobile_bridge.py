@@ -555,6 +555,21 @@ def test_trade_parser_adds_review_metadata_for_buy_and_sell():
     assert sold is not None and "side=SELL" in sold.description and "quantity=5" in sold.description
 
 
+def test_abyan_occ_call_sale_uses_the_one_hundred_share_contract_multiplier():
+    sold = parse_financial_message(
+        "Abyan Trade",
+        "Your sell order for ZETA261106C00032500 is now 'Filled' at a price of 0.4000 USD with quantity 1.",
+        datetime(2026, 11, 2, 17, 50, tzinfo=UTC),
+    )
+
+    assert sold is not None
+    assert sold.amount == Decimal("40.0000")
+    assert "instrument=OPTION" in sold.description
+    assert "option_type=CALL" in sold.description
+    assert "contract_size=100" in sold.description
+    assert "strategy=COVERED_CALL" in sold.description
+
+
 def test_bank_and_capital_sender_identities_never_merge():
     assert canonical_sender("SNB") == "SNB"
     assert canonical_sender("SNB-AlAhli") == "SNB"

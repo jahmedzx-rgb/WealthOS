@@ -8,13 +8,14 @@ class SaleCalculationService:
         sell_quantity: Decimal,
         sell_price: Decimal,
         commission: Decimal,
+        multiplier: Decimal = Decimal("1"),
     ):
         cost_basis = (
-            sell_quantity * average_cost
+            sell_quantity * average_cost * multiplier
         )
 
         gross_proceeds = (
-            sell_quantity * sell_price
+            sell_quantity * sell_price * multiplier
         )
 
         net_proceeds = (

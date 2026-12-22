@@ -140,3 +140,50 @@ class PositionService:
             position.average_cost = Decimal("0")
 
         return position
+
+    def update_short_option(
+        self,
+        portfolio_id: int,
+        security_id: int,
+        quantity: Decimal,
+        price: Decimal,
+    ) -> Position:
+        if quantity <= Decimal("0"):
+            raise ValueError("Quantity must be greater than zero.")
+        position = self.position_repository.get(portfolio_id, security_id)
+        if position is None:
+            position = Position(
+                portfolio_id=portfolio_id,
+                security_id=security_id,
+                quantity=-quantity,
+                average_cost=price,
+            )
+            self.position_repository.add(position)
+            return position
+        if position.quantity > Decimal("0"):
+            raise ValueError("Close the long option position before opening a short option position.")
+        existing_contracts = abs(position.quantity)
+        total_contracts = existing_contracts + quantity
+        position.average_cost = (
+            existing_contracts * position.average_cost + quantity * price
+        ) / total_contracts
+        position.quantity = -total_contracts
+        return position
+
+    def close_short_option(
+        self,
+        portfolio_id: int,
+        security_id: int,
+        quantity: Decimal,
+    ) -> Position:
+        if quantity <= Decimal("0"):
+            raise ValueError("Quantity must be greater than zero.")
+        position = self.position_repository.get(portfolio_id, security_id)
+        if position is None or position.quantity >= Decimal("0"):
+            raise ValueError("Short option position not found.")
+        if quantity > abs(position.quantity):
+            raise ValueError("Buy quantity exceeds the open short option contracts.")
+        position.quantity += quantity
+        if position.quantity == Decimal("0"):
+            position.average_cost = Decimal("0")
+        return position

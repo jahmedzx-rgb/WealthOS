@@ -14,6 +14,7 @@ from app.investing.application.portfolio_engine import PortfolioEngine
 from app.investing.application.sell_stock_service import SellStockService
 from app.investing.models.broker import Broker
 from app.investing.models.portfolio import Portfolio
+from app.investing.models.position import Position
 from app.investing.models.portfolio_objective import PortfolioObjective
 from app.investing.models.portfolio_strategy import PortfolioStrategy
 from app.investing.models.security import Security
@@ -192,4 +193,57 @@ def test_opening_portfolio_supports_a_short_covered_call_with_contract_multiplie
         (1310, Decimal("7455.96"), Decimal("0.00")),
         (1340, Decimal("0.00"), Decimal("323.38")),
         (3150, Decimal("0.00"), Decimal("14505.51")),
+    }
+
+
+def test_covered_call_sale_uses_one_hundred_multiplier_and_reserves_owned_shares():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    user = User(id=1, email="covered@example.com", username="covered", full_name="Covered Call User")
+    currency = Currency(code="USD", name="US Dollar", symbol="$")
+    db.add_all([user, currency]); db.flush()
+    entity = Entity(user_id=1, code="PERSONAL", name="Personal", entity_type="PERSONAL", base_currency_id=currency.id)
+    strategy = PortfolioStrategy(code="BALANCED", name="Balanced")
+    objective = PortfolioObjective(code="GROWTH", name="Growth")
+    broker = Broker(user_id=1, code="ABYAN", name="Abyan Trading")
+    db.add_all([entity, strategy, objective, broker]); db.flush()
+    portfolio = Portfolio(code="ABYAN-US", name="Abyan US", entity_id=entity.id, broker_id=broker.id, strategy_id=strategy.id, objective_id=objective.id, base_currency_id=currency.id, cash_balance=Decimal("0"))
+    zeta = Security(symbol="ZETA", name="Zeta Global Holdings Corp", security_type="STOCK", exchange="NYSE", currency_code="USD")
+    call = Security(symbol="ZETA261106C00032500", name="ZETA 6 Nov 2026 32.5 Call", security_type="OPTION", exchange="US_OPTIONS", currency_code="USD")
+    accounts = [
+        Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=1310, name="US Stocks", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=1340, name="Options", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=4600, name="Capital Gains", account_type="REVENUE", normal_balance="CREDIT"),
+        Account(code=5610, name="Brokerage Fees", account_type="EXPENSE", normal_balance="DEBIT"),
+        Account(code=5690, name="Investment Losses", account_type="EXPENSE", normal_balance="DEBIT"),
+    ]
+    db.add_all([portfolio, zeta, call, *accounts]); db.flush()
+    db.add(Position(portfolio_id=portfolio.id, security_id=zeta.id, quantity=Decimal("300"), average_cost=Decimal("25")))
+    db.commit()
+
+    opened = SellStockService(db, 1).sell(
+        portfolio.id, broker.id, call.id, Decimal("1"), Decimal("0.40"), Decimal("0"), datetime(2026, 11, 2, 17, 50)
+    )
+    option_position = db.query(Position).filter_by(portfolio_id=portfolio.id, security_id=call.id).one()
+    assert option_position.quantity == Decimal("-1")
+    assert option_position.average_cost == Decimal("0.40")
+    assert portfolio.cash_balance == Decimal("40.00")
+    opened_lines = db.query(JournalLine, Account).join(Account).filter(JournalLine.journal_entry_id == opened["journal_entry"].id).all()
+    assert {(account.code, line.debit, line.credit) for line, account in opened_lines} == {
+        (1130, Decimal("40.00"), Decimal("0.00")),
+        (1340, Decimal("0.00"), Decimal("40.00")),
+    }
+
+    closed = BuyStockService(db, 1).buy(
+        portfolio.id, broker.id, call.id, Decimal("1"), Decimal("0.10"), Decimal("0"), datetime(2026, 11, 3, 10, 0)
+    )
+    assert option_position.quantity == Decimal("0")
+    assert portfolio.cash_balance == Decimal("30.00")
+    closed_lines = db.query(JournalLine, Account).join(Account).filter(JournalLine.journal_entry_id == closed["journal_entry"].id).all()
+    assert {(account.code, line.debit, line.credit) for line, account in closed_lines} == {
+        (1340, Decimal("40.00"), Decimal("0.00")),
+        (1130, Decimal("0.00"), Decimal("10.00")),
+        (4600, Decimal("0.00"), Decimal("30.00")),
     }

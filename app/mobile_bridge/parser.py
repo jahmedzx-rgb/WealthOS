@@ -36,6 +36,9 @@ TRANSACTION_AMOUNT_PATTERN = re.compile(
     re.I,
 )
 LAST4_PATTERN = re.compile(r"(?:visa|mastercard|mada|card|بطاقة|مدى)[^\n]{0,45}?(?:\*+|x+|•+|ending\s+in|تنتهي\s*(?:بـ|ب)?|رقم\s*)?\s*(\d{4})\b", re.I)
+OCC_OPTION_SYMBOL_PATTERN = re.compile(
+    r"^(?P<underlying>[A-Z]{1,6})(?P<expiry>\d{6})(?P<option_type>[CP])(?P<strike>\d{8})$"
+)
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,16 @@ def trade_metadata(value: str) -> str | None:
     parts = [f"side={side}"]
     if symbol:
         parts.append(f"symbol={symbol}")
+        option_match = OCC_OPTION_SYMBOL_PATTERN.fullmatch(symbol.upper())
+        if option_match:
+            option_type = "CALL" if option_match.group("option_type") == "C" else "PUT"
+            if side == "SELL" and option_type == "CALL":
+                parts.append("strategy=COVERED_CALL")
+            parts.extend((
+                "instrument=OPTION",
+                f"option_type={option_type}",
+                "contract_size=100",
+            ))
     if quantity_match:
         parts.append(f"quantity={quantity_match.group(1)}")
     if price_match:
@@ -205,7 +218,11 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
         quantity_match = re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
         price_match = re.search(r"(?:price(?:\s+of)?|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
         if quantity_match and price_match:
-            amount = (Decimal(quantity_match.group(1)) * Decimal(price_match.group(1))).quantize(Decimal("0.0001"))
+            quantity = Decimal(quantity_match.group(1))
+            price = Decimal(price_match.group(1))
+            metadata = trade_metadata(clean_body) or ""
+            contract_size = Decimal("100") if "instrument=OPTION" in metadata else Decimal("1")
+            amount = (quantity * price * contract_size).quantize(Decimal("0.0001"))
     if operation_type == "Unclassified" and amount is None:
         return None
     currency = currency_from(clean_body)
@@ -219,8 +236,6 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     description = f"{raw_sender} · {raw_body}"
     if operation_type == "Trade" and (metadata := trade_metadata(clean_body)):
         description = f"{description} | {metadata}"
-    if len(description) > 220:
-        description = f"{description[:217]}…"
     return ParsedFinancialMessage(
         operation_type=operation_type,
         description=description,
