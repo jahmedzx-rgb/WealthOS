@@ -131,6 +131,7 @@ class DistributionTrackingService:
     def record_confirmed_receipt(self, portfolio_id: int, security_id: int,
                                  payment_date: date, quantity: Decimal,
                                  gross: Decimal, eligibility_date: date | None = None,
+                                 withholding_tax_rate: Decimal | None = None,
                                  source: str | None = None) -> dict:
         """Create or update a broker-confirmed receipt without a live position."""
         portfolio = (self.db.query(Portfolio)
@@ -152,11 +153,15 @@ class DistributionTrackingService:
         eligible_on = eligibility_date or payment_date
         user = self.db.query(User).filter(User.id == self.user_id).one()
         broker = self.db.query(Broker).filter(Broker.id == portfolio.broker_id).one_or_none()
-        tax_rate = Decimal(str(
-            broker.dividend_withholding_tax_rate
-            if broker and broker.dividend_withholding_tax_rate is not None
-            else user.default_dividend_withholding_tax_rate or 0
-        ))
+        tax_rate = (
+            Decimal(withholding_tax_rate)
+            if withholding_tax_rate is not None
+            else Decimal(str(
+                broker.dividend_withholding_tax_rate
+                if broker and broker.dividend_withholding_tax_rate is not None
+                else user.default_dividend_withholding_tax_rate or 0
+            ))
+        )
         fingerprint = f"confirmed:{portfolio.id}:{security.id}:{payment_date.isoformat()}"
         item = (self.db.query(DistributionAnnouncement)
             .filter(DistributionAnnouncement.user_id == self.user_id,

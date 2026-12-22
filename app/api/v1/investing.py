@@ -78,6 +78,7 @@ class RecordConfirmedDistributionReceiptRequest(ConfirmDistributionReceiptReques
     security_id: int = Field(gt=0)
     payment_date: date
     eligibility_date: date | None = None
+    withholding_tax_rate: Decimal | None = Field(default=None, ge=0, le=100)
     source: str | None = Field(default="Broker SMS", max_length=160)
 
 
@@ -243,6 +244,7 @@ def record_confirmed_distribution_receipt(
             eligibility_date=request.eligibility_date,
             quantity=request.eligible_quantity,
             gross=request.gross_amount,
+            withholding_tax_rate=request.withholding_tax_rate,
             source=request.source,
         )
     except ValueError as error:
