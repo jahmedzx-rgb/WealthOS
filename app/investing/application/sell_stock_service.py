@@ -21,6 +21,7 @@ from app.investing.models.portfolio import Portfolio
 from app.investing.repositories.security_repository import SecurityRepository
 from app.investing.models.position import Position
 from app.investing.models.security import Security
+from app.investing.models.trade import Trade
 from app.investing.services.option_contract import contract_multiplier, option_contract_details
 from app.investing.services.option_collateral import cash_secured_put_collateral
 
@@ -85,6 +86,25 @@ class SellStockService:
                 ).first()
                 required_shares = total_short_contracts * multiplier
                 owned_shares = Decimal("0") if underlying_position is None else underlying_position.quantity
+                # The live position includes trades posted after a historical
+                # contract. Reconstruct the underlying balance at the option's
+                # trade date so a later stock sale does not block backfilling a
+                # valid covered call.
+                if underlying is not None:
+                    later_trades = self.db.query(Trade).filter(
+                        Trade.portfolio_id == portfolio_id,
+                        Trade.security_id == underlying.id,
+                        Trade.trade_date > trade_date,
+                    ).all()
+                    later_effect = sum(
+                        (
+                            item.quantity
+                            if item.side == TradeType.BUY
+                            else -item.quantity
+                        )
+                        for item in later_trades
+                    )
+                    owned_shares -= later_effect
                 if owned_shares < required_shares:
                     raise ValueError(
                         f"Covered call requires {required_shares.normalize()} {underlying_symbol} shares; "

@@ -22,6 +22,9 @@ from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.services.option_collateral import cash_secured_put_collateral
+from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
+from app.investing.services.market_price_service import MarketPriceService
+from app.investing.services.option_contract import contract_multiplier
 
 
 router = APIRouter()
@@ -69,6 +72,16 @@ class ReinvestedDistributionRequest(BaseModel):
     security_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0)
     transaction_date: datetime
+
+
+class HistoricalPositionAdjustmentRequest(BaseModel):
+    security_id: int = Field(gt=0)
+    quantity_delta: Decimal
+    total_cost_delta: Decimal
+    market_price: Decimal = Field(gt=0)
+    as_of_date: datetime
+    source_key: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    reason: str = Field(min_length=3, max_length=255)
 
 
 def _consolidated_summary(db: Session, user_id: int):
@@ -177,6 +190,81 @@ def record_historical_reinvested_distribution(portfolio_id: int, request: Reinve
     )
     db.commit()
     return {"journal_entry_id": entry.id, "portfolio_id": portfolio.id, "security_id": security.id, "amount": request.amount, "reinvested": True}
+
+
+@router.post("/portfolios/{portfolio_id}/historical-position-adjustments", status_code=201)
+def record_historical_position_adjustment(
+    portfolio_id: int,
+    request: HistoricalPositionAdjustmentRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    portfolio = PortfolioService(db).get(portfolio_id, user.id)
+    security = db.query(Security).filter(
+        Security.id == request.security_id,
+        Security.is_active.is_(True),
+    ).first()
+    if security is None or security.currency_code != portfolio.base_currency.code:
+        raise HTTPException(status_code=422, detail="Select a valid security in the portfolio currency.")
+    if request.quantity_delta == 0 or request.total_cost_delta == 0:
+        raise HTTPException(status_code=422, detail="Quantity and historical cost adjustments must be non-zero.")
+
+    reference = (
+        f"historical-position-adjustment:{portfolio.id}:{security.id}:"
+        f"{request.source_key}"
+    )
+    existing_entry = db.query(JournalEntry).filter(
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference == reference,
+    ).first()
+    if existing_entry is not None:
+        raise HTTPException(status_code=409, detail="This historical position adjustment is already recorded.")
+
+    position = db.query(Position).filter(
+        Position.portfolio_id == portfolio.id,
+        Position.security_id == security.id,
+    ).with_for_update().first()
+    multiplier = contract_multiplier(security.security_type)
+    old_quantity = Decimal("0") if position is None else position.quantity
+    old_cost = Decimal("0") if position is None else position.quantity * position.average_cost * multiplier
+    new_quantity = old_quantity + request.quantity_delta
+    new_cost = old_cost + request.total_cost_delta
+    if new_quantity == 0 or new_cost == 0 or (new_quantity > 0) != (new_cost > 0):
+        raise HTTPException(status_code=422, detail="The adjustment would create an invalid position balance.")
+    if security.security_type != "OPTION" and new_quantity < 0:
+        raise HTTPException(status_code=422, detail="A non-option position cannot become negative.")
+
+    if position is None:
+        position = Position(portfolio_id=portfolio.id, security_id=security.id)
+        db.add(position)
+    position.quantity = new_quantity
+    position.average_cost = new_cost / new_quantity / multiplier
+    MarketPriceService(db).record(security.id, request.market_price, request.as_of_date)
+
+    investment = InvestmentAccountResolver(db).resolve(security)
+    opening_equity = AccountResolver(db).get_by_code(3150)
+    amount = abs(request.total_cost_delta)
+    lines = (
+        [JournalLineInput(account_id=investment.id, debit=amount), JournalLineInput(account_id=opening_equity.id, credit=amount)]
+        if request.total_cost_delta > 0
+        else [JournalLineInput(account_id=opening_equity.id, debit=amount), JournalLineInput(account_id=investment.id, credit=amount)]
+    )
+    entry = LedgerService(db).post(
+        user_id=user.id,
+        description=f"Historical position adjustment · {security.name} · {request.reason.strip()}",
+        transaction_date=request.as_of_date,
+        lines=lines,
+        related_reference=reference,
+    )
+    db.commit()
+    db.refresh(position)
+    return {
+        "portfolio_id": portfolio.id,
+        "security_id": security.id,
+        "quantity": position.quantity,
+        "average_cost": position.average_cost,
+        "journal_entry_id": entry.id,
+    }
 
 
 @router.patch("/portfolios/{portfolio_id}/opening-balance")
