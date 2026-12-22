@@ -86,7 +86,7 @@ from copy import deepcopy
 from app.accounting.services.reporting_service import ReportingService
 from app.accounting.models.alternative_investment import AlternativeInvestment
 from app.accounting.models.saving_circle import SavingCircle
-from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, SavingCircleRequest
+from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, AlternativeInvestmentReinvestedReturnRequest, SavingCircleRequest
 from app.accounting.services.wealth_product_service import WealthProductService
 from app.accounting.schemas.expense import ExpenseRequest
 from app.accounting.services.expense_service import ExpenseService
@@ -266,6 +266,26 @@ def create_alternative_investment(request: AlternativeInvestmentRequest, db: Ses
         return _model_dict(WealthProductService(db, user.id).create_alternative(request))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/alternative-investments/{investment_id}/reinvested-returns", status_code=201)
+def record_alternative_investment_reinvested_return(
+    investment_id: int,
+    request: AlternativeInvestmentReinvestedReturnRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    try:
+        item, entry, created = WealthProductService(db, user.id).record_reinvested_return(investment_id, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "investment_id": item.id,
+        "current_value": item.current_value,
+        "amount_returned": item.amount_returned,
+        "journal_entry_id": entry.id,
+        "created": created,
+    }
 
 
 @router.get("/financial-summary")

@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.accounting.models import Account, AlternativeInvestment, BankAccount, JournalEntry, JournalLine, SavingCircle
-from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, SavingCircleRequest
+from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, AlternativeInvestmentReinvestedReturnRequest, SavingCircleRequest
 from app.core.balance_policy import has_insufficient_balance
 
 
@@ -67,3 +67,45 @@ class WealthProductService:
             self._post(bank, asset_code, request.principal_amount, f"Alternative Investment · {item.investment_name} · {item.platform_name}", request.transaction_date, f"alternative-investment:{item.id}")
         self.db.commit(); self.db.refresh(item)
         return item
+
+    def record_reinvested_return(
+        self, investment_id: int, request: AlternativeInvestmentReinvestedReturnRequest,
+    ) -> tuple[AlternativeInvestment, JournalEntry, bool]:
+        item = self.db.query(AlternativeInvestment).filter(
+            AlternativeInvestment.id == investment_id,
+            AlternativeInvestment.user_id == self.user_id,
+            AlternativeInvestment.status == "ACTIVE",
+        ).with_for_update().first()
+        if item is None:
+            raise ValueError("Alternative investment was not found.")
+        reference = f"alternative-investment:{item.id}:reinvested-return:{request.source_key}"
+        existing = self.db.query(JournalEntry).filter(
+            JournalEntry.user_id == self.user_id,
+            JournalEntry.related_reference == reference,
+        ).first()
+        if existing is not None:
+            return item, existing, False
+
+        asset_code = 1380 if item.investment_type in {
+            "DEBT_CROWDFUNDING", "PRIVATE_FUND", "EQUITY_CROWDFUNDING",
+            "REAL_ESTATE_CROWDFUNDING", "P2P_LENDING",
+        } else 1390
+        asset = self.db.query(Account).filter(Account.code == asset_code).one()
+        income = self.db.query(Account).filter(Account.code == 4300).one()
+        entry = JournalEntry(
+            user_id=self.user_id,
+            description=f"Reinvested return · {item.investment_name} · {item.platform_name}",
+            transaction_date=request.transaction_date,
+            related_reference=reference,
+        )
+        self.db.add(entry); self.db.flush()
+        self.db.add_all([
+            JournalLine(journal_entry_id=entry.id, account_id=asset.id, debit=request.amount, credit=0),
+            JournalLine(journal_entry_id=entry.id, account_id=income.id, debit=0, credit=request.amount),
+        ])
+        item.current_value += request.amount
+        if request.note:
+            marker = f"Reinvested return {request.transaction_date.date().isoformat()}: SAR {request.amount} · {request.note.strip()}"
+            item.notes = f"{item.notes}\n{marker}".strip() if item.notes else marker
+        self.db.commit(); self.db.refresh(item); self.db.refresh(entry)
+        return item, entry, True

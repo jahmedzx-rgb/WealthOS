@@ -5,7 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.accounting.models import Account, AlternativeInvestment, BankAccount, JournalEntry, JournalLine, SavingCircle
-from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, SavingCircleRequest
+from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest, AlternativeInvestmentReinvestedReturnRequest, SavingCircleRequest
 from app.accounting.services.financial_summary_service import FinancialSummaryService
 from app.accounting.services.wealth_product_service import WealthProductService
 from app.core.models.user import User
@@ -23,6 +23,7 @@ def make_db():
         Account(code=1380, name="Crowdfunding Investments", account_type="ASSET", normal_balance="DEBIT"),
         Account(code=1390, name="Other Investments", account_type="ASSET", normal_balance="DEBIT"),
         Account(code=3150, name="Opening Balance Equity", account_type="EQUITY", normal_balance="CREDIT"),
+        Account(code=4300, name="Dividend Income", account_type="REVENUE", normal_balance="CREDIT"),
     ])
     db.add(BankAccount(id=1, user_id=1, bank_name="Bank", account_type="CURRENT", account_name="Primary", account_identifier="SA001", current_balance=Decimal("10000"), currency_code="SAR"))
     opening = JournalEntry(user_id=1, description="Opening bank", transaction_date=datetime(2026, 1, 1, tzinfo=UTC), related_reference="bank-account:1")
@@ -60,3 +61,32 @@ def test_opening_alternative_investment_does_not_change_bank_balance():
     assert item.funding_bank_account_id is None
     assert db.get(BankAccount, 1).current_balance == Decimal("10000")
     assert codes == {1380, 3150}
+
+
+def test_reinvested_return_increases_investment_without_touching_bank_cash():
+    db = make_db()
+    item = WealthProductService(db, 1).create_alternative(AlternativeInvestmentRequest(
+        recording_method="OPENING", platform_name="Abyan Capital", investment_name="Family Portfolio",
+        investment_type="MANAGED_PORTFOLIO", principal_amount=Decimal("1850"), current_value=Decimal("1740.79"),
+        investment_date=date(2026, 4, 13), currency_code="SAR",
+        transaction_date=datetime(2026, 10, 31, tzinfo=UTC),
+    ))
+    bank_before = db.get(BankAccount, 1).current_balance
+
+    updated, entry, created = WealthProductService(db, 1).record_reinvested_return(
+        item.id,
+        AlternativeInvestmentReinvestedReturnRequest(
+            amount=Decimal("6.07"), transaction_date=datetime(2026, 11, 29, 10, 29, tzinfo=UTC),
+            source_key="abyan-family-2026-11", note="Automatically reinvested by provider",
+        ),
+    )
+
+    lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).all()
+    assert created is True
+    assert updated.current_value == Decimal("1746.86")
+    assert updated.amount_returned == Decimal("0")
+    assert db.get(BankAccount, 1).current_balance == bank_before
+    assert {(db.get(Account, line.account_id).code, line.debit, line.credit) for line in lines} == {
+        (1390, Decimal("6.07"), Decimal("0")),
+        (4300, Decimal("0"), Decimal("6.07")),
+    }

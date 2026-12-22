@@ -51,3 +51,10 @@ class AlternativeInvestmentRequest(BaseModel):
         if self.recording_method == "BANK" and self.current_value not in (None, self.principal_amount):
             raise ValueError("A newly funded investment starts at its principal amount.")
         return self
+
+
+class AlternativeInvestmentReinvestedReturnRequest(BaseModel):
+    amount: Decimal = Field(gt=0)
+    transaction_date: datetime
+    source_key: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    note: str | None = Field(default=None, max_length=255)
