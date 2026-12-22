@@ -13,6 +13,8 @@ export type PortfolioLookup = {
   portfolio_number_last4: string | null
   iban_last4: string | null
   cash_balance: number
+  reserved_cash?: number
+  available_cash?: number
   base_currency_code: string
 }
 

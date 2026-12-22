@@ -47,6 +47,8 @@ export type PortfolioSummary = {
     base_currency_id: number
     base_currency_code: string
     cash_balance: number
+    reserved_cash?: number
+    available_cash?: number
   }
   summary: {
     positions_count: number

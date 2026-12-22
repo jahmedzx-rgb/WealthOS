@@ -21,6 +21,7 @@ from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
+from app.investing.services.option_collateral import cash_secured_put_collateral
 
 
 router = APIRouter()
@@ -106,8 +107,10 @@ def list_portfolios(
 
     portfolios = service.list(user.id)
 
-    return [
-        {
+    response = []
+    for portfolio in portfolios:
+        reserved_cash = cash_secured_put_collateral(db, portfolio.id)
+        response.append({
             "id": portfolio.id,
             "name": portfolio.name,
             "broker_id": portfolio.broker_id,
@@ -115,10 +118,11 @@ def list_portfolios(
             "portfolio_number_last4": portfolio.portfolio_number[-4:] if portfolio.portfolio_number else None,
             "iban_last4": portfolio.account_identifier[-4:] if portfolio.account_identifier else None,
             "cash_balance": portfolio.cash_balance,
+            "reserved_cash": reserved_cash,
+            "available_cash": portfolio.cash_balance - reserved_cash,
             "base_currency_code": portfolio.base_currency.code,
-        }
-        for portfolio in portfolios
-    ]
+        })
+    return response
 
 
 @router.post("/portfolios", status_code=201)

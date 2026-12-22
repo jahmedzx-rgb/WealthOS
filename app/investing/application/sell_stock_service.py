@@ -21,7 +21,8 @@ from app.investing.models.portfolio import Portfolio
 from app.investing.repositories.security_repository import SecurityRepository
 from app.investing.models.position import Position
 from app.investing.models.security import Security
-from app.investing.services.option_contract import contract_multiplier, option_contract_parts
+from app.investing.services.option_contract import contract_multiplier, option_contract_details
+from app.investing.services.option_collateral import cash_secured_put_collateral
 
 
 class SellStockService:
@@ -67,27 +68,43 @@ class SellStockService:
         multiplier = contract_multiplier(security.security_type)
 
         if opening_short_option:
-            contract = option_contract_parts(security.symbol)
-            if contract is None or contract[1] != "CALL":
-                raise ValueError("Only covered call option sales can open a short option position.")
-            underlying_symbol = contract[0]
-            underlying = self.db.query(Security).filter(
-                func.upper(Security.symbol) == underlying_symbol.upper()
-            ).first()
-            underlying_position = None if underlying is None else self.db.query(Position).filter(
-                Position.portfolio_id == portfolio_id,
-                Position.security_id == underlying.id,
-            ).first()
+            contract = option_contract_details(security.symbol)
+            if contract is None:
+                raise ValueError("The option symbol must include its type and strike price.")
             total_short_contracts = abs(current_position["quantity"]) + quantity
-            required_shares = total_short_contracts * multiplier
-            owned_shares = Decimal("0") if underlying_position is None else underlying_position.quantity
-            if owned_shares < required_shares:
-                raise ValueError(
-                    f"Covered call requires {required_shares.normalize()} {underlying_symbol} shares; "
-                    f"the portfolio owns {owned_shares.normalize()}."
-                )
             gross_proceeds = quantity * price * multiplier
             net_proceeds = gross_proceeds - commission
+            if contract[1] == "CALL":
+                underlying_symbol = contract[0]
+                underlying = self.db.query(Security).filter(
+                    func.upper(Security.symbol) == underlying_symbol.upper()
+                ).first()
+                underlying_position = None if underlying is None else self.db.query(Position).filter(
+                    Position.portfolio_id == portfolio_id,
+                    Position.security_id == underlying.id,
+                ).first()
+                required_shares = total_short_contracts * multiplier
+                owned_shares = Decimal("0") if underlying_position is None else underlying_position.quantity
+                if owned_shares < required_shares:
+                    raise ValueError(
+                        f"Covered call requires {required_shares.normalize()} {underlying_symbol} shares; "
+                        f"the portfolio owns {owned_shares.normalize()}."
+                    )
+            else:
+                other_put_collateral = cash_secured_put_collateral(
+                    self.db,
+                    portfolio_id,
+                    exclude_security_id=security_id,
+                )
+                required_put_collateral = total_short_contracts * contract[2] * multiplier
+                total_collateral = other_put_collateral + required_put_collateral
+                projected_cash = portfolio.cash_balance + net_proceeds
+                if projected_cash < total_collateral:
+                    raise ValueError(
+                        "Cash-secured put requires "
+                        f"{total_collateral:.2f} reserved cash after the trade; "
+                        f"the portfolio would hold {projected_cash:.2f}."
+                    )
             sale = {
                 "cost_basis": Decimal("0"),
                 "gross_proceeds": gross_proceeds,

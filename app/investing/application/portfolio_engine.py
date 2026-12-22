@@ -35,6 +35,7 @@ from app.investing.services.trade_service import (
 )
 from app.investing.services.exchange_rate_service import ExchangeRateService
 from app.investing.services.saudi_security_catalog import SAUDI_SECURITY_CATALOG
+from app.investing.services.option_collateral import cash_secured_put_collateral
 
 _SAUDI_SECURITY_BY_SYMBOL = {item.symbol: item for item in SAUDI_SECURITY_CATALOG}
 
@@ -93,6 +94,7 @@ class PortfolioEngine:
                 allocated_positions
             )
         )
+        reserved_cash = cash_secured_put_collateral(self.db, portfolio.id)
 
         return {
             "portfolio": {
@@ -102,6 +104,8 @@ class PortfolioEngine:
                 "base_currency_id": portfolio.base_currency_id,
                 "base_currency_code": portfolio.base_currency.code,
                 "cash_balance": portfolio.cash_balance,
+                "reserved_cash": reserved_cash,
+                "available_cash": portfolio.cash_balance - reserved_cash,
             },
             "summary": {
                 "positions_count": len(

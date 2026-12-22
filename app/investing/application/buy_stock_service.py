@@ -20,7 +20,8 @@ from app.investing.repositories.trade_repository import TradeRepository
 from app.investing.services.position_service import PositionService
 from app.investing.models.portfolio import Portfolio
 from app.core.balance_policy import has_insufficient_balance
-from app.investing.services.option_contract import contract_multiplier
+from app.investing.services.option_contract import contract_multiplier, option_contract_details
+from app.investing.services.option_collateral import cash_secured_put_collateral
 
 
 class BuyStockService:
@@ -94,9 +95,18 @@ class BuyStockService:
         gross_cost = quantity * price * multiplier
         total_cost = gross_cost + commission
 
-        if has_insufficient_balance(portfolio.cash_balance, total_cost):
+        reserved_after_trade = cash_secured_put_collateral(self.db, portfolio_id)
+        if closing_short_option:
+            contract = option_contract_details(security.symbol)
+            if contract is not None and contract[1] == "PUT":
+                released_collateral = quantity * contract[2] * multiplier
+                reserved_after_trade = max(Decimal("0"), reserved_after_trade - released_collateral)
+        available_cash = portfolio.cash_balance - reserved_after_trade
+
+        if has_insufficient_balance(available_cash, total_cost):
             raise ValueError(
-                f"Insufficient portfolio cash. Available: {portfolio.cash_balance:.2f}; required: {total_cost:.2f}. Fund the portfolio before buying."
+                f"Insufficient portfolio cash. Available after option collateral: {available_cash:.2f}; "
+                f"required: {total_cost:.2f}. Fund the portfolio before buying."
             )
         portfolio.cash_balance -= total_cost
 

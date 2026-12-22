@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -256,3 +257,61 @@ def test_covered_call_sale_uses_one_hundred_multiplier_and_reserves_owned_shares
         (1130, Decimal("0.00"), Decimal("10.00")),
         (4600, Decimal("0.00"), Decimal("30.00")),
     }
+
+
+def test_cash_secured_put_reserves_strike_times_one_hundred_and_releases_on_close():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    user = User(id=1, email="secured-put@example.com", username="secured-put", full_name="Put Writer")
+    currency = Currency(code="USD", name="US Dollar", symbol="$")
+    db.add_all([user, currency]); db.flush()
+    entity = Entity(user_id=1, code="PERSONAL", name="Personal", entity_type="PERSONAL", base_currency_id=currency.id)
+    strategy = PortfolioStrategy(code="BALANCED", name="Balanced")
+    objective = PortfolioObjective(code="GROWTH", name="Growth")
+    broker = Broker(user_id=1, code="ABYAN", name="Abyan Trading")
+    db.add_all([entity, strategy, objective, broker]); db.flush()
+    portfolio = Portfolio(
+        code="ABYAN-PUT", name="Abyan Put", entity_id=entity.id, broker_id=broker.id,
+        strategy_id=strategy.id, objective_id=objective.id, base_currency_id=currency.id,
+        cash_balance=Decimal("3000"),
+    )
+    put = Security(
+        symbol="ZETA261106P00030000", name="ZETA 6 Nov 2026 30 Put",
+        security_type="OPTION", exchange="US_OPTIONS", currency_code="USD",
+    )
+    accounts = [
+        Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=1340, name="Options", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=4600, name="Capital Gains", account_type="REVENUE", normal_balance="CREDIT"),
+        Account(code=5610, name="Brokerage Fees", account_type="EXPENSE", normal_balance="DEBIT"),
+        Account(code=5690, name="Investment Losses", account_type="EXPENSE", normal_balance="DEBIT"),
+    ]
+    db.add_all([portfolio, put, *accounts]); db.commit()
+
+    opened = SellStockService(db, 1).sell(
+        portfolio.id, broker.id, put.id, Decimal("1"), Decimal("1.00"), Decimal("0"),
+        datetime(2026, 11, 2, 17, 50),
+    )
+    assert opened["trade"].position_effect == "SELL_TO_OPEN"
+    assert portfolio.cash_balance == Decimal("3100.00")
+    summary = PortfolioEngine(db).get_summary(portfolio.id)
+    assert summary["portfolio"]["reserved_cash"] == Decimal("3000")
+    assert summary["portfolio"]["available_cash"] == Decimal("100.00")
+
+    with pytest.raises(ValueError, match="reserved cash"):
+        SellStockService(db, 1).sell(
+            portfolio.id, broker.id, put.id, Decimal("1"), Decimal("1.00"), Decimal("0"),
+            datetime(2026, 11, 2, 18, 0),
+        )
+    db.rollback()
+
+    closed = BuyStockService(db, 1).buy(
+        portfolio.id, broker.id, put.id, Decimal("1"), Decimal("0.50"), Decimal("0"),
+        datetime(2026, 11, 3, 10, 0),
+    )
+    assert closed["trade"].position_effect == "BUY_TO_CLOSE"
+    assert portfolio.cash_balance == Decimal("3050.00")
+    summary = PortfolioEngine(db).get_summary(portfolio.id)
+    assert summary["portfolio"]["reserved_cash"] == Decimal("0")
+    assert summary["portfolio"]["available_cash"] == Decimal("3050.00")

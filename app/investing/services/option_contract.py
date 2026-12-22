@@ -18,11 +18,35 @@ def contract_multiplier(security_type: str) -> Decimal:
 
 
 def option_contract_parts(symbol: str) -> tuple[str, str] | None:
+    details = option_contract_details(symbol)
+    if details is not None:
+        return details[0], details[1]
+    return None
+
+
+def option_contract_details(symbol: str) -> tuple[str, str, Decimal] | None:
     normalized = symbol.strip().upper().replace(" ", "")
     match = _COMPACT_OCC.fullmatch(normalized) or _LONG_COMPACT.fullmatch(normalized)
     if match:
-        return match.group("underlying"), "CALL" if match.group("option_type").upper() == "C" else "PUT"
-    separated = re.match(r"^(?P<underlying>[A-Z.]+)-.*?(?P<option_type>[CP])(?:-|$)", normalized)
+        raw_strike = match.group("strike")
+        strike = (
+            Decimal(raw_strike) / Decimal("1000")
+            if _COMPACT_OCC.fullmatch(normalized)
+            else Decimal(raw_strike)
+        )
+        return (
+            match.group("underlying"),
+            "CALL" if match.group("option_type").upper() == "C" else "PUT",
+            strike,
+        )
+    separated = re.match(
+        r"^(?P<underlying>[A-Z.]+)[-_].*?(?P<option_type>[CP])[-_](?P<strike>\d+(?:\.\d+)?)$",
+        normalized,
+    )
     if separated:
-        return separated.group("underlying"), "CALL" if separated.group("option_type").upper() == "C" else "PUT"
+        return (
+            separated.group("underlying"),
+            "CALL" if separated.group("option_type").upper() == "C" else "PUT",
+            Decimal(separated.group("strike")),
+        )
     return None
