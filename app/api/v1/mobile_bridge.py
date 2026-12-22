@@ -387,6 +387,49 @@ def list_mobile_messages(
     } for item in rows]
 
 
+CONFIRMED_MESSAGE_TOMBSTONE = "[deleted after confirmed posting]"
+
+
+@router.delete("/messages/confirmed")
+def purge_confirmed_mobile_messages(
+    since: date,
+    until: date,
+    sender: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Remove confirmed SMS bodies while retaining their duplicate guard.
+
+    The source id and content hash remain as a tombstone so a phone history
+    sync cannot recreate a posted operation. Pending and unparsed messages are
+    never touched.
+    """
+    if until < since:
+        raise HTTPException(status_code=422, detail="The end date cannot precede the start date.")
+    query = (db.query(MobileMessage)
+        .join(ImportedOperation, ImportedOperation.id == MobileMessage.imported_operation_id)
+        .filter(
+            MobileMessage.user_id == user.id,
+            MobileMessage.received_at >= datetime.combine(since, datetime.min.time(), tzinfo=UTC),
+            MobileMessage.received_at < datetime.combine(until + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+            ImportedOperation.status == "CONFIRMED",
+            MobileMessage.body != CONFIRMED_MESSAGE_TOMBSTONE,
+        ))
+    if sender and sender.strip():
+        query = query.filter(MobileMessage.sender.ilike(f"%{sender.strip()}%"))
+    rows = query.order_by(MobileMessage.received_at, MobileMessage.id).all()
+    removed_bytes = sum(len(item.body.encode("utf-8")) for item in rows)
+    for item in rows:
+        item.body = CONFIRMED_MESSAGE_TOMBSTONE
+    db.commit()
+    return {
+        "purged": len(rows),
+        "removed_bytes": removed_bytes,
+        "duplicate_guards_retained": len(rows),
+        "pending_messages_untouched": True,
+    }
+
+
 def reparse_unlinked_mobile_messages(
     *,
     db: Session,
