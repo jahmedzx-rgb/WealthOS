@@ -57,6 +57,7 @@ from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.services.market_price_service import MarketPriceService
+from app.investing.services.option_contract import contract_multiplier
 from app.investing.services.analyst_consensus_provider import SahmkAnalystConsensusProvider, SouqDataAnalystConsensusProvider, YahooAnalystConsensusProvider
 
 router = APIRouter(
