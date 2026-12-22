@@ -8,7 +8,21 @@ from app.mobile_bridge.senders import sender_category
 
 
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
-OTP_PATTERN = re.compile(r"otp|verification code|one.?time password|رمز (?:التحقق|التأكيد|التفعيل|التنشيط|لمرة واحدة)", re.I)
+OTP_PATTERN = re.compile(
+    r"(?:"
+    r"\botp\b|"
+    r"one[\s-]*time\s+(?:password|passcode|code)|"
+    r"(?:verification|authentication|authorization|security|secure|access|login|sign[\s-]*in)\s+(?:code|password|passcode)|"
+    r"(?:code|password|passcode)\s*(?:is|:|：)\s*\d{4,10}|"
+    r"(?:do\s*not|don['’]?t|never)\s+share.{0,45}(?:otp|code|password|passcode)|"
+    r"رمز(?:ك)?\s*(?:التحقق|التأكيد|التفعيل|التنشيط|الدخول|الأمان|الامان|المصادقة|التوثيق|المرور|السري|المؤقت|لمرة\s+واحدة)|"
+    r"(?:الرمز|الكود)\s*(?:السري|المؤقت|الخاص\s+بك|للدخول|للتحقق|للتأكيد|لإتمام|لاتمام)|"
+    r"(?:كلمة|رقم)\s*(?:المرور|السر|السري)\s*(?:المؤقت(?:ة)?|لمرة\s+واحدة)?|"
+    r"(?:لا\s*تقم\s*بمشاركة|لا\s*(?:تشارك|تفصح|تعطي|ترسل)|عدم\s*مشاركة).{0,50}(?:رمز|كود|كلمة\s+المرور|الرقم\s+السري)|"
+    r"(?:رمز|كود)\s*(?:العملية|الأمان|الامان|المصادقة|التوثيق)"
+    r")",
+    re.I,
+)
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|ريال|USD|\$|⃁)", re.I)
@@ -59,6 +73,11 @@ def normalize(value: str) -> str:
     # controls (LRM/RLM/ALM, embeddings and isolates).  They are invisible in
     # the review queue but split tokens such as ``SAR 208.50`` for regexes.
     return "".join(char for char in normalized if unicodedata.category(char) != "Cf").strip()
+
+
+def is_sensitive_authentication_message(value: str) -> bool:
+    """Return true for OTP/passcode messages that must never be retained."""
+    return bool(OTP_PATTERN.search(normalize(value)))
 
 
 def classify(value: str) -> str:
@@ -199,7 +218,7 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     # alias matching are separate metadata and must never rename the evidence.
     raw_sender, raw_body = sender.strip(), body.strip()
     clean_sender, clean_body = normalize(raw_sender), normalize(raw_body)
-    if OTP_PATTERN.search(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
+    if is_sensitive_authentication_message(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
         return None
     # Alternative-investment and rental platforms also send marketing,
     # contract, and renewal notices. Keep only messages carrying an actual

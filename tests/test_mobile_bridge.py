@@ -22,7 +22,11 @@ from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.models import MobileDevice, MobileMessage
-from app.mobile_bridge.parser import amount_from_evidence, parse_financial_message
+from app.mobile_bridge.parser import (
+    amount_from_evidence,
+    is_sensitive_authentication_message,
+    parse_financial_message,
+)
 from app.mobile_bridge.schemas import MobileMessageBatch, MobileMessageInput, PairingClaim, PairingCreate
 from app.mobile_bridge.senders import canonical_sender, sender_category, sender_is_allowed
 
@@ -58,6 +62,44 @@ def test_review_evidence_preserves_the_exact_phone_message_text():
 def test_financial_otp_prompt_is_not_a_completed_operation():
     body = "Reason: Pay bill Don't share OTP Code: 4561 Amount:SAR 208.50"
     assert parse_financial_message("anb", body, datetime(2026, 12, 14, 14, tzinfo=UTC)) is None
+
+
+def test_all_common_arabic_authentication_secrets_are_rejected():
+    messages = (
+        "رمز الدخول المؤقت 123456 لإتمام العملية بمبلغ SAR 250.00",
+        "الرقم السري المؤقت 654321 لا تشاركه مع أي شخص",
+        "رمز المصادقة للعملية هو 778899 والمبلغ SAR 80.00",
+        "كلمة المرور لمرة واحدة 112233 لعملية الشراء",
+        "لا تقم بمشاركة الكود 445566 وقيمة العملية 100 ريال",
+    )
+    for body in messages:
+        assert is_sensitive_authentication_message(body)
+        assert parse_financial_message("RiyadBank", body, datetime.now(UTC)) is None
+
+
+def test_sensitive_message_is_not_preserved_in_the_server_archive():
+    db = make_db()
+    user = User(email="otp-guard@example.com", full_name="OTP Guard", is_active=True)
+    db.add(user)
+    db.commit()
+    pairing = create_pairing(PairingCreate(sender_allowlist=["RiyadBank"]), db, user)
+    claimed = claim_pairing(PairingClaim(
+        pairing_secret=pairing["pairing_secret"], device_name="Ahmed Phone",
+        installation_id="installation-otp-guard", app_version="0.2.6", os_version="Android 15",
+    ), request(), db)
+    device = db.query(MobileDevice).filter_by(public_id=claimed["device_id"]).one()
+
+    result = ingest_messages(MobileMessageBatch(messages=[MobileMessageInput(
+        source_id="riyad-sensitive", sender="RiyadBank",
+        body="الرقم السري المؤقت 654321 لعملية بمبلغ SAR 208.50",
+        received_at=datetime(2026, 12, 22, 9, tzinfo=UTC),
+    )]), db, device)
+
+    assert result["accepted"] == 0
+    assert result["captured"] == 0
+    assert result["ignored"] == 1
+    assert db.query(MobileMessage).count() == 0
+    assert db.query(ImportedOperation).count() == 0
 
 
 def test_financial_parser_is_sender_agnostic_for_approved_institutions():

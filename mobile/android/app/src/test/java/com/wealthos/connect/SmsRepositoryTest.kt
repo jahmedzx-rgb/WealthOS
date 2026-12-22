@@ -32,6 +32,29 @@ class SmsRepositoryTest {
     }
 
     @Test
+    fun riyadBankArabicPasscodeFormatsNeverLeaveThePhone() {
+        val sensitiveMessages = listOf(
+            "رمز الدخول المؤقت 123456 لإتمام العملية بمبلغ SAR 250.00",
+            "الرقم السري المؤقت 654321 لا تشاركه مع أي شخص",
+            "رمز المصادقة للعملية هو 778899 والمبلغ SAR 80.00",
+            "كلمة المرور لمرة واحدة 112233 لعملية الشراء",
+        )
+
+        sensitiveMessages.forEachIndexed { index, body ->
+            assertNull(
+                body,
+                SmsRepository.fromNotification(
+                    "riyad-otp-$index",
+                    "RiyadBank",
+                    body,
+                    1_700_000_000_000,
+                    emptySet(),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun everyApprovedSenderUsesTheSameFinancialCapturePath() {
         val senders = listOf("SNB", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD")
 

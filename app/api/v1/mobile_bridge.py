@@ -30,7 +30,13 @@ from app.investing.models.position import Position
 from app.investing.models.security import Security
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
 from app.mobile_bridge.models import MobileDevice, MobileMessage, MobilePairing
-from app.mobile_bridge.parser import amount_from_evidence, currency_from, normalize, parse_financial_message
+from app.mobile_bridge.parser import (
+    amount_from_evidence,
+    currency_from,
+    is_sensitive_authentication_message,
+    normalize,
+    parse_financial_message,
+)
 from app.mobile_bridge.schemas import DeviceSenderUpdate, MobileMessageBatch, PairingClaim, PairingCreate
 from app.mobile_bridge.senders import aliases_for, sender_is_allowed
 from app.security.web_auth import check_rate_limit, client_key, token_digest
@@ -707,6 +713,12 @@ def ingest_messages(
             ignored += 1
             continue
         if not sender_is_allowed(message.sender, allowlist):
+            ignored += 1
+            continue
+        # Authentication secrets are rejected before hashing, parsing, or
+        # durable storage.  They must never enter the raw-message archive or
+        # the accounting review queue, even when the SMS also has an amount.
+        if is_sensitive_authentication_message(message.body):
             ignored += 1
             continue
         content_hash = sha256(
