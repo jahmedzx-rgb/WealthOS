@@ -52,7 +52,7 @@ from app.core.models.user import User
 from app.investing.services.portfolio_service import PortfolioService
 from app.investing.services.distribution_provider import MultiSourceDistributionProvider, SahmkDistributionProvider, VerifiedSaudiExchangeDistributionProvider, YahooDistributionProvider
 from app.investing.services.distribution_tracking_service import DistributionTrackingService
-from app.investing.services.commission_calculator import calculate_trade_commission
+from app.investing.services.commission_calculator import calculate_trade_commission, resolve_trade_commission
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.accounting.services.ledger_service import LedgerService
@@ -718,6 +718,10 @@ def create_trade(
         request.quantity, request.price, broker.commission_rate, broker.commission_tax_rate,
         taxable_commission_rate=taxable_commission_rate,
     )["total"]
+    # Broker statements and execution SMS can supply the exact charge.  Prefer
+    # that reported amount when present; the rate calculator remains the
+    # fallback for ordinary manually-entered trades.
+    effective_commission = resolve_trade_commission(request.commission, calculated_commission)
     if request.side == TradeType.BUY:
         try:
             result = BuyStockUseCase(db, user.id).execute(
@@ -726,7 +730,7 @@ def create_trade(
                 security_id=request.security_id,
                 quantity=request.quantity,
                 price=request.price,
-                commission=calculated_commission,
+                commission=effective_commission,
                 trade_date=request.trade_date,
             )
         except ValueError as error:
@@ -751,7 +755,7 @@ def create_trade(
                 security_id=request.security_id,
                 quantity=request.quantity,
                 price=request.price,
-                commission=calculated_commission,
+                commission=effective_commission,
                 trade_date=request.trade_date,
             )
         except ValueError as error:
@@ -764,7 +768,7 @@ def create_trade(
 
 
 @router.patch("/trades/{trade_id}/correction")
-def correct_buy_trade(
+def correct_trade(
     trade_id: int,
     request: TradeCorrectionRequest,
     db: Session = Depends(get_db),
@@ -777,8 +781,6 @@ def correct_buy_trade(
         portfolio = PortfolioService(db).get(trade.portfolio_id, user.id)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    if trade.side != TradeType.BUY:
-        raise HTTPException(status_code=422, detail="Only buy-trade corrections are supported here.")
     reference = f"portfolio:{trade.portfolio_id}:security:{trade.security_id}"
     original_entry = db.query(JournalEntry).filter(
         JournalEntry.id == request.journal_entry_id,
@@ -788,19 +790,26 @@ def correct_buy_trade(
     if original_entry is None:
         raise HTTPException(status_code=422, detail="The selected journal entry does not match this trade.")
 
-    old_gross = (trade.quantity * trade.price).quantize(Decimal("0.01"))
+    security = db.query(Security).filter(Security.id == trade.security_id).first()
+    if security is None:
+        raise HTTPException(status_code=404, detail="Security not found.")
+    multiplier = contract_multiplier(security.security_type)
+    old_gross = (trade.quantity * trade.price * multiplier).quantize(Decimal("0.01"))
     old_fee = Decimal(trade.commission or 0).quantize(Decimal("0.01"))
     new_gross = request.gross_amount.quantize(Decimal("0.01"))
     new_fee = (request.commission + request.commission_tax).quantize(Decimal("0.01"))
     gross_delta = new_gross - old_gross
     fee_delta = new_fee - old_fee
-    cash_delta = gross_delta + fee_delta
+    cash_delta = (
+        gross_delta + fee_delta
+        if trade.side == TradeType.BUY
+        else gross_delta - fee_delta
+    )
     if gross_delta < 0 or fee_delta < 0:
         raise HTTPException(status_code=422, detail="This correction workflow only supports additional trade value or fees.")
+    if trade.side == TradeType.SELL and gross_delta:
+        raise HTTPException(status_code=422, detail="Sell corrections currently support exact fees only; keep the confirmed gross proceeds unchanged.")
 
-    security = db.query(Security).filter(Security.id == trade.security_id).first()
-    if security is None:
-        raise HTTPException(status_code=404, detail="Security not found.")
     resolver = InvestmentAccountResolver(db)
     investment_account = resolver.resolve(security)
     cash_account = resolver.get_brokerage_cash_account()
@@ -810,25 +819,34 @@ def correct_buy_trade(
         lines.append(JournalLineInput(account_id=investment_account.id, debit=gross_delta, credit=Decimal("0.00")))
     if fee_delta:
         lines.append(JournalLineInput(account_id=fee_account.id, debit=fee_delta, credit=Decimal("0.00")))
-    if cash_delta:
-        lines.append(JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=cash_delta))
+    if cash_delta > 0:
+        if trade.side == TradeType.BUY:
+            lines.append(JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=cash_delta))
+        else:
+            lines.append(JournalLineInput(account_id=cash_account.id, debit=cash_delta, credit=Decimal("0.00")))
+    elif cash_delta < 0:
+        lines.append(JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=-cash_delta))
     if not lines:
         return {"trade_id": trade.id, "journal_entry_id": None, "gross_amount": new_gross, "commission": request.commission, "commission_tax": request.commission_tax, "total_cash": new_gross + new_fee}
 
-    trade.price = (new_gross / trade.quantity).quantize(Decimal("0.00000001"))
+    trade.price = (new_gross / trade.quantity / multiplier).quantize(Decimal("0.00000001"))
     trade.commission = new_fee
-    portfolio.cash_balance -= cash_delta
+    if trade.side == TradeType.BUY:
+        portfolio.cash_balance -= cash_delta
+    else:
+        portfolio.cash_balance += cash_delta
     position = db.query(Position).filter(Position.portfolio_id == trade.portfolio_id, Position.security_id == trade.security_id).with_for_update().first()
     if position is None:
         raise HTTPException(status_code=404, detail="Position not found.")
-    if position.quantity <= 0:
+    if trade.side == TradeType.BUY and position.quantity <= 0:
         raise HTTPException(status_code=422, detail="The trade position has no remaining quantity to correct.")
     # Fees are operating expenses, not part of the security cost basis.  Only
     # the confirmed difference in the gross execution value adjusts the
     # position's weighted average cost.
-    position.average_cost = (
-        (position.quantity * position.average_cost) + gross_delta
-    ) / position.quantity
+    if trade.side == TradeType.BUY and gross_delta:
+        position.average_cost = (
+            (position.quantity * position.average_cost * multiplier) + gross_delta
+        ) / position.quantity / multiplier
     correction_entry = LedgerService(db).post(
         user_id=user.id,
         description=f"Trade correction · {security.symbol} · Commission {request.commission} · VAT {request.commission_tax}",

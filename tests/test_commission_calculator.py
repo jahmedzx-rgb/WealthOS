@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from app.investing.services.commission_calculator import calculate_trade_commission
+from app.investing.services.commission_calculator import calculate_trade_commission, resolve_trade_commission
 
 
 def test_saudi_trade_commission_includes_vat_and_rounds_to_currency():
@@ -22,6 +22,14 @@ def test_zero_vat_broker_keeps_base_commission():
     assert result["base_commission"] == Decimal("1.00")
     assert result["vat"] == Decimal("0.00")
     assert result["total"] == Decimal("1.00")
+
+
+def test_broker_reported_commission_overrides_rate_estimate():
+    assert resolve_trade_commission(Decimal("2.17"), Decimal("0.00")) == Decimal("2.17")
+
+
+def test_zero_reported_commission_keeps_rate_fallback():
+    assert resolve_trade_commission(Decimal("0"), Decimal("3.456")) == Decimal("3.46")
 
 
 def test_saudi_vat_applies_only_to_broker_share_and_matches_statement_rounding():
