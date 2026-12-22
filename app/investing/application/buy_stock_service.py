@@ -9,6 +9,10 @@ from app.accounting.services.investment_account_resolver import (
 )
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.enums.trade_type import TradeType
+from app.investing.enums.option_position_effect import (
+    option_position_effect_label,
+    resolve_option_position_effect,
+)
 from app.investing.repositories.security_repository import (
     SecurityRepository,
 )
@@ -56,11 +60,25 @@ class BuyStockService:
                 f"{security.name} trades in {security.currency_code} and cannot be added to a {portfolio.base_currency.code} portfolio. Select a compatible portfolio."
             )
 
+        position_before_trade = self.position_service.get_position(
+            portfolio_id=portfolio_id,
+            security_id=security_id,
+        )
+        position_effect = (
+            resolve_option_position_effect(
+                TradeType.BUY,
+                position_before_trade["quantity"],
+            )
+            if security.security_type == "OPTION"
+            else None
+        )
+
         trade = self.trade_repository.create_trade(
             portfolio_id=portfolio_id,
             broker_id=broker_id,
             security_id=security_id,
             side=TradeType.BUY,
+            position_effect=position_effect.value if position_effect else None,
             quantity=quantity,
             price=price,
             commission=commission,
@@ -134,7 +152,7 @@ class BuyStockService:
             ]
         entry = self.ledger.post(
             user_id=self.user_id,
-            description=f"{'Buy to close' if closing_short_option else 'Buy'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
+            description=f"{option_position_effect_label(position_effect) if position_effect else 'Buy'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
             transaction_date=trade_date,
             lines=lines,
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",

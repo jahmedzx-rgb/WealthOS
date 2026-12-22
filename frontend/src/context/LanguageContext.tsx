@@ -5,6 +5,12 @@ import { updatePreferredLanguage } from '../services/accountService'
 export type Language = 'en' | 'ar'
 
 const arabic: Record<string, string> = {
+  'Buy to Open':'شراء لفتح مركز',
+  'Sell to Close':'بيع لإغلاق المركز',
+  'Buy to Close':'شراء لإغلاق المركز',
+  'Sell to Open':'بيع لفتح مركز',
+  'Execute Buy to Open':'تنفيذ الشراء لفتح مركز',
+  'Execute Sell to Close':'تنفيذ البيع لإغلاق المركز',
   'Transaction Details':'تفاصيل العملية',
   'Posted accounting entry and complete audit trail.':'قيد محاسبي مُرحّل مع سجل تدقيق كامل.',
   'Journal Reference':'مرجع القيد',

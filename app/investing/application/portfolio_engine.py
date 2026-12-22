@@ -140,6 +140,7 @@ class PortfolioEngine:
                 "id": trade.id,
                 "broker_id": trade.broker_id,
                 "side": trade.side,
+                "position_effect": trade.position_effect,
                 "quantity": trade.quantity,
                 "price": trade.price,
                 "commission": trade.commission,

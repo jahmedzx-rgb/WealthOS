@@ -2,6 +2,7 @@ export type PositionTrade = {
   id: number
   broker_id: number
   side: string
+  position_effect?: string | null
   quantity: number
   price: number
   commission: number

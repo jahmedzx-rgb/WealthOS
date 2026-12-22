@@ -15,6 +15,13 @@ import PageHeader from '../components/ui/PageHeader'
 import { useLanguage } from '../context/LanguageContext'
 import { securityDisplayName } from '../utils/securityName'
 
+const positionEffectLabels: Record<string,string> = {
+  BUY_TO_OPEN: 'Buy to Open',
+  BUY_TO_CLOSE: 'Buy to Close',
+  SELL_TO_OPEN: 'Sell to Open',
+  SELL_TO_CLOSE: 'Sell to Close',
+}
+
 export default function PositionDetailsPage() {
   const { formatMoney } = useCurrency()
   const { t, language } = useLanguage()
@@ -164,7 +171,7 @@ export default function PositionDetailsPage() {
                     {formatDate(trade.trade_date)}
                   </td>
 
-                  <td>{t(trade.side)}</td>
+                  <td>{t(trade.position_effect ? positionEffectLabels[trade.position_effect] ?? trade.position_effect : trade.side)}</td>
 
                   <td>{trade.quantity}</td>
 

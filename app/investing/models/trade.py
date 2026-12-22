@@ -35,6 +35,11 @@ class Trade(Base):
         nullable=False,
     )
 
+    position_effect: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
     quantity: Mapped[Decimal] = mapped_column(
         Numeric(18, 8),
         nullable=False,

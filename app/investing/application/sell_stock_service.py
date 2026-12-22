@@ -8,6 +8,10 @@ from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.enums.trade_type import TradeType
+from app.investing.enums.option_position_effect import (
+    option_position_effect_label,
+    resolve_option_position_effect,
+)
 from app.investing.repositories.trade_repository import TradeRepository
 from app.investing.services.position_service import PositionService
 from app.investing.services.sale_calculation_service import (
@@ -54,6 +58,11 @@ class SellStockService:
         opening_short_option = (
             security.security_type == "OPTION"
             and current_position["quantity"] <= Decimal("0")
+        )
+        position_effect = (
+            resolve_option_position_effect(TradeType.SELL, current_position["quantity"])
+            if security.security_type == "OPTION"
+            else None
         )
         multiplier = contract_multiplier(security.security_type)
 
@@ -117,6 +126,7 @@ class SellStockService:
             broker_id=broker_id,
             security_id=security_id,
             side=TradeType.SELL,
+            position_effect=position_effect.value if position_effect else None,
             quantity=quantity,
             price=price,
             commission=commission,
@@ -153,9 +163,10 @@ class SellStockService:
             lines.append(JournalLineInput(account_id=gain_account.id, debit=Decimal("0.00"), credit=gross_gain_loss))
         elif not opening_short_option and gross_gain_loss < 0:
             lines.append(JournalLineInput(account_id=loss_account.id, debit=-gross_gain_loss, credit=Decimal("0.00")))
+        action_label = option_position_effect_label(position_effect) if position_effect else "Sell"
         entry = self.ledger.post(
             user_id=self.user_id,
-            description=f"{'Sell to open covered call' if opening_short_option else 'Sell'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
+            description=f"{action_label} · {display_name} · {format(quantity.normalize(), 'f')} Units",
             transaction_date=trade_date,
             lines=lines,
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",
