@@ -387,6 +387,42 @@ def list_mobile_messages(
     } for item in rows]
 
 
+@router.delete("/messages/sensitive-authentication")
+def purge_sensitive_authentication_messages(
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Permanently remove OTP/passcode evidence that predates the ingestion guard."""
+    messages = db.query(MobileMessage).filter(MobileMessage.user_id == user.id).all()
+    sensitive_messages = [item for item in messages if is_sensitive_authentication_message(item.body)]
+    linked_operation_ids = {
+        item.imported_operation_id for item in sensitive_messages if item.imported_operation_id is not None
+    }
+    operations = (db.query(ImportedOperation)
+        .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
+        .filter(
+            ImportBatch.user_id == user.id,
+            ImportedOperation.status == "PENDING",
+            ImportedOperation.posting_reference.is_(None),
+        )
+        .all())
+    sensitive_operations = []
+    for operation in operations:
+        evidence = " ".join(filter(None, (operation.description, operation.source_text)))
+        if operation.id in linked_operation_ids or is_sensitive_authentication_message(evidence):
+            sensitive_operations.append(operation)
+    for item in sensitive_messages:
+        db.delete(item)
+    for operation in sensitive_operations:
+        db.delete(operation)
+    db.commit()
+    return {
+        "deleted_messages": len(sensitive_messages),
+        "deleted_pending_operations": len(sensitive_operations),
+        "confirmed_entries_untouched": True,
+    }
+
+
 def reparse_unlinked_mobile_messages(
     *,
     db: Session,

@@ -13,6 +13,7 @@ from app.api.v1.mobile_bridge import (
     create_pairing,
     ingest_messages,
     list_devices,
+    purge_sensitive_authentication_messages,
     reclassify_pending_outgoing_transfers,
     refresh_incomplete_mobile_operations,
     reparse_unlinked_mobile_messages,
@@ -77,6 +78,20 @@ def test_all_common_arabic_authentication_secrets_are_rejected():
         assert parse_financial_message("RiyadBank", body, datetime.now(UTC)) is None
 
 
+def test_optional_arabic_article_and_one_time_password_wording_are_rejected():
+    messages = (
+        "رمز تحقق 1234 لا تشاركه مع أي شخص",
+        "رمز مؤقت:0120 لـ :تحويل داخلي - التطبيق المبلغ:SAR 44.00",
+        "رمز: 5252 كلمة مرور صالحة لمرة واحدة لتأكيد العملية الشرائية بمبلغ SAR 517.50",
+    )
+    for body in messages:
+        assert is_sensitive_authentication_message(body)
+        assert parse_financial_message("AlRajhiBank", body, datetime.now(UTC)) is None
+
+    reference = "تم تحويل مبلغ 100.00 ر.س رمز العملية 20261105003252"
+    assert is_sensitive_authentication_message(reference) is False
+
+
 def test_sensitive_message_is_not_preserved_in_the_server_archive():
     db = make_db()
     user = User(email="otp-guard@example.com", full_name="OTP Guard", is_active=True)
@@ -100,6 +115,49 @@ def test_sensitive_message_is_not_preserved_in_the_server_archive():
     assert result["ignored"] == 1
     assert db.query(MobileMessage).count() == 0
     assert db.query(ImportedOperation).count() == 0
+
+
+def test_purge_removes_legacy_sensitive_rows_but_keeps_transaction_references():
+    db = make_db()
+    user = User(email="legacy-otp@example.com", full_name="Legacy OTP", is_active=True)
+    db.add(user); db.flush()
+    device = MobileDevice(
+        public_id="legacy-otp-device", user_id=user.id, device_name="Phone",
+        installation_id="legacy-otp-install", token_hash="legacy-otp-token",
+        sender_allowlist=["AlRajhiBank"], status="ACTIVE",
+    )
+    batch = ImportBatch(
+        user_id=user.id, filename="legacy.sms.xml", file_size=100,
+        file_type="application/vnd.wealthos.sms+json",
+    )
+    db.add_all([device, batch]); db.flush()
+    otp = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description="AlRajhiBank · رمز مؤقت:0120",
+        amount=Decimal("44"), currency="SAR", transaction_date="2026-11-03T11:52:00+00:00",
+        confidence=70, source_text="2026-11-03 | AlRajhiBank | BANK | رمز مؤقت:0120",
+        status="PENDING",
+    )
+    normal = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer",
+        description="SNB-Capital · تم تحويل مبلغ 100 ر.س رمز العملية 20261105003252",
+        amount=Decimal("100"), currency="SAR", transaction_date="2026-11-05T07:42:00+00:00",
+        confidence=90, source_text="رمز العملية 20261105003252", status="PENDING",
+    )
+    db.add_all([otp, normal]); db.flush()
+    db.add(MobileMessage(
+        user_id=user.id, device_id=device.id, source_id="legacy-otp",
+        content_hash="legacy-otp-hash", sender="AlRajhiBank", body="رمز مؤقت:0120",
+        received_at=datetime(2026, 11, 3, 11, 52, tzinfo=UTC), imported_operation_id=otp.id,
+    ))
+    db.commit()
+
+    result = purge_sensitive_authentication_messages(db=db, user=user)
+
+    assert result["deleted_messages"] == 1
+    assert result["deleted_pending_operations"] == 1
+    assert db.get(ImportedOperation, otp.id) is None
+    assert db.get(ImportedOperation, normal.id) is not None
+    assert db.query(ImportedOperation).count() == 1
 
 
 def test_financial_parser_is_sender_agnostic_for_approved_institutions():
