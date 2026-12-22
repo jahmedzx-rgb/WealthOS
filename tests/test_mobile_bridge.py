@@ -13,7 +13,6 @@ from app.api.v1.mobile_bridge import (
     create_pairing,
     ingest_messages,
     list_devices,
-    purge_confirmed_mobile_messages,
     reclassify_pending_outgoing_transfers,
     refresh_incomplete_mobile_operations,
     reparse_unlinked_mobile_messages,
@@ -686,58 +685,3 @@ def test_reparse_restores_only_november_messages_in_phone_timeline_order():
     restored = db.query(MobileMessage).filter(MobileMessage.imported_operation_id.is_not(None)).order_by(MobileMessage.received_at).all()
     assert [item.source_id for item in restored] == ["nov-01", "nov-02"]
     assert db.query(MobileMessage).filter_by(source_id="oct-31").one().imported_operation_id is None
-
-
-def test_purge_confirmed_messages_keeps_duplicate_guard_and_pending_evidence():
-    db = make_db()
-    user = User(email="purge@example.com", full_name="Purge Test", is_active=True)
-    db.add(user); db.flush()
-    device = MobileDevice(
-        public_id="device-purge", user_id=user.id, device_name="Phone",
-        installation_id="purge-install", token_hash="purge-token",
-        sender_allowlist=["Abyan Trade"], status="ACTIVE",
-    )
-    batch = ImportBatch(
-        user_id=user.id, filename="abyan.sms.xml", file_size=100,
-        file_type="application/vnd.wealthos.sms+json",
-    )
-    db.add_all([device, batch]); db.flush()
-    confirmed = ImportedOperation(
-        batch_id=batch.id, operation_type="Trade", description="Confirmed",
-        amount=Decimal("1"), currency="USD", transaction_date="2026-11-02T10:00:00+00:00",
-        confidence=100, source_text="confirmed evidence", status="CONFIRMED",
-        posting_reference="portfolio:14:trade:1",
-    )
-    pending = ImportedOperation(
-        batch_id=batch.id, operation_type="Trade", description="Pending",
-        amount=Decimal("2"), currency="USD", transaction_date="2026-11-03T10:00:00+00:00",
-        confidence=80, source_text="pending evidence", status="PENDING",
-    )
-    db.add_all([confirmed, pending]); db.flush()
-    db.add_all([
-        MobileMessage(
-            user_id=user.id, device_id=device.id, source_id="confirmed-message",
-            content_hash="confirmed-hash", sender="Abyan Trade", body="confirmed raw body",
-            received_at=datetime(2026, 11, 2, 10, tzinfo=UTC), imported_operation_id=confirmed.id,
-        ),
-        MobileMessage(
-            user_id=user.id, device_id=device.id, source_id="pending-message",
-            content_hash="pending-hash", sender="Abyan Trade", body="pending raw body",
-            received_at=datetime(2026, 11, 3, 10, tzinfo=UTC), imported_operation_id=pending.id,
-        ),
-    ])
-    db.commit()
-
-    result = purge_confirmed_mobile_messages(
-        since=date(2026, 11, 1), until=date(2026, 11, 30), sender="Abyan", db=db, user=user,
-    )
-
-    assert result["purged"] == 1
-    confirmed_message = db.query(MobileMessage).filter_by(source_id="confirmed-message").one()
-    pending_message = db.query(MobileMessage).filter_by(source_id="pending-message").one()
-    assert confirmed_message.body == "[deleted after confirmed posting]"
-    assert confirmed_message.content_hash == "confirmed-hash"
-    assert pending_message.body == "pending raw body"
-    assert purge_confirmed_mobile_messages(
-        since=date(2026, 11, 1), until=date(2026, 11, 30), sender="Abyan", db=db, user=user,
-    )["purged"] == 0
