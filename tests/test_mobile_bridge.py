@@ -512,6 +512,23 @@ def test_abyan_managed_portfolio_confirmation_is_an_investment_transfer():
     assert parsed.currency == "SAR"
 
 
+def test_abyan_managed_portfolio_profit_allocation_is_income():
+    parsed = parse_financial_message(
+        "ABYAN",
+        (
+            "Profit distributions of 6.07 SAR from the Family portfolio "
+            "portfolio for 11/2026 have been allocated. You can view the "
+            "details in the app under monthly distributions"
+        ),
+        datetime(2026, 11, 29, 10, 29, tzinfo=UTC),
+    )
+
+    assert parsed is not None
+    assert parsed.operation_type == "Income"
+    assert parsed.amount == Decimal("6.07")
+    assert parsed.currency == "SAR"
+
+
 def test_ejar_rent_receipt_is_income_but_contract_notice_is_not():
     received_at = datetime(2026, 10, 23, 10, 54, tzinfo=UTC)
     receipt = parse_financial_message(

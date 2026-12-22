@@ -23,7 +23,7 @@ OTP_PATTERN = re.compile(
     r")",
     re.I,
 )
-FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
+FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|ريال|USD|\$|⃁)", re.I)
 TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
@@ -108,7 +108,7 @@ def classify(value: str) -> str:
         return "Transfer"
     if re.search(r"trade|shares?|stocks?|broker|\b(?:buy|sell) order\b|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
         return "Trade"
-    if re.search(r"dividend|salary|income|deposit interest|rent|توزيع|راتب|دخل|فائدة|ايجار|إيجار|إيداع|ايداع", text):
+    if re.search(r"dividend|profit distributions?|distribution profits?|salary|income|deposit interest|rent|توزيع|راتب|دخل|فائدة|ايجار|إيجار|إيداع|ايداع", text):
         return "Income"
     if re.search(r"point of sale|\bpos\b|mada|مدى|payment|purchase|شراء|fee|withdraw|فاتورة|مشتريات|رسوم|سحب|خصم", text):
         return "Expense"
