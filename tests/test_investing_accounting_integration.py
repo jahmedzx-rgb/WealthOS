@@ -230,6 +230,15 @@ def test_covered_call_sale_uses_one_hundred_multiplier_and_reserves_owned_shares
     assert option_position.quantity == Decimal("-1")
     assert option_position.average_cost == Decimal("0.40")
     assert portfolio.cash_balance == Decimal("40.00")
+    summary = PortfolioEngine(db).get_summary(portfolio.id)
+    option_summary = next(
+        item for item in summary["positions"]
+        if item["security_id"] == call.id
+    )
+    assert option_summary["market_price"] == Decimal("0.40")
+    assert option_summary["market_price_date"] is None
+    assert option_summary["market_value"] == Decimal("-40.00")
+    assert option_summary["unrealized_pl"] == Decimal("0.00")
     opened_lines = db.query(JournalLine, Account).join(Account).filter(JournalLine.journal_entry_id == opened["journal_entry"].id).all()
     assert {(account.code, line.debit, line.credit) for line, account in opened_lines} == {
         (1130, Decimal("40.00"), Decimal("0.00")),

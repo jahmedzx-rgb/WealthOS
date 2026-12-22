@@ -242,7 +242,25 @@ class PortfolioEngine:
             security = self.security_service.get(position.security_id)
 
         if latest_price is None:
-            latest_price = self.market_price_service.get_latest(position.security_id)
+            try:
+                latest_price = self.market_price_service.get_latest(position.security_id)
+            except ValueError:
+                # A newly posted or historical trade can create a position before
+                # the market-price feed has published its first quote.  Keep the
+                # portfolio readable and value it at its recorded average cost
+                # until a real quote arrives.
+                latest_price = None
+
+        market_price = (
+            latest_price.price
+            if latest_price is not None
+            else position.average_cost
+        )
+        market_price_date = (
+            latest_price.price_date
+            if latest_price is not None
+            else None
+        )
 
         multiplier = Decimal("100") if security.security_type == "OPTION" else Decimal("1")
 
@@ -254,7 +272,7 @@ class PortfolioEngine:
 
         market = self.market_value_service.calculate(
             quantity=position.quantity * multiplier,
-            market_price=latest_price.price,
+            market_price=market_price,
         )
         target_currency = base_currency_code or security.currency_code
         catalog_item = _SAUDI_SECURITY_BY_SYMBOL.get(security.symbol)
@@ -279,7 +297,7 @@ class PortfolioEngine:
             "average_cost": position.average_cost,
             "total_cost": total_cost,
             "market_price": market["market_price"],
-            "market_price_date": latest_price.price_date,
+            "market_price_date": market_price_date,
             "market_value": market["market_value"],
             "total_cost_base": total_cost_base,
             "market_value_base": market_value_base,
