@@ -2,6 +2,7 @@ import DateInput from '../components/DateInput'
 
 import {
   useEffect,
+  useRef,
   useState,
 } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -15,7 +16,7 @@ import { usePortfolios } from '../hooks/usePortfolios'
 import { useSecurities } from '../hooks/useSecurities'
 import { createTrade } from '../services/tradeService'
 import { createPortfolio } from '../services/portfolioService'
-import { getNextDistribution, type DistributionPreview } from '../services/securityService'
+import { getNextDistribution, registerMarketSecurity, type DistributionPreview } from '../services/securityService'
 import OperationForm from './OperationForm'
 import './TradeOperation.css'
 import './TradeOperationEnhancements.css'
@@ -24,6 +25,7 @@ import { useLanguage } from '../context/LanguageContext'
 import { formatDisplayNumber, formatDisplayPercent } from '../utils/localeFormat'
 import { useFinancialSummary } from '../hooks/useFinancialSummary'
 import type { SecurityLookup } from '../services/securityService'
+import { optionContractFromTradeText } from '../utils/optionContract'
 
 function matchImportedSecurity(text: string, securities: SecurityLookup[]) {
   const explicitSymbol = (
@@ -115,9 +117,12 @@ export default function TradeOperation() {
   const [newPortfolioName,setNewPortfolioName]=useState('')
   const [newPortfolioNumber,setNewPortfolioNumber]=useState('')
   const [creatingPortfolio,setCreatingPortfolio]=useState(false)
+  const registeringImportedOption=useRef('')
   const selectedBroker=brokers.find(item=>item.id===Number(brokerId))
   const selectedSecurity=securities.find(item=>item.id===Number(securityId))
-  const contractMultiplier=selectedSecurity?.security_type==='OPTION'?100:1
+  const importedText=imported.draft?`${imported.draft.description} ${imported.draft.source_text}`:''
+  const importedOption=optionContractFromTradeText(importedText)
+  const contractMultiplier=selectedSecurity?.security_type==='OPTION'||importedOption?100:1
   const enteredTradeValue=Number(quantity||0)*Number(price||0)*contractMultiplier
   const feeRate=Number(selectedBroker?.commission_rate??0)/100
   const vatRate=Number(selectedBroker?.commission_tax_rate??0)/100
@@ -193,6 +198,35 @@ export default function TradeOperation() {
     const security=matchImportedSecurity(text,securities)
     if(security)setSecurityId(String(security.id))
   },[imported.draft,securities])
+
+  useEffect(()=>{
+    if(!imported.draft||!brokers.length||brokerId)return
+    const text=`${imported.draft.description} ${imported.draft.source_text}`.toLowerCase()
+    if(!text.includes('abyan trade'))return
+    const broker=brokers.find(item=>`${item.name} ${item.code} ${item.institution_name}`.toLowerCase().includes('abyan'))
+    if(broker)setBrokerId(String(broker.id))
+  },[brokerId,brokers,imported.draft])
+
+  useEffect(()=>{
+    if(!imported.draft||!brokerId||portfolioId||!portfolios.length)return
+    const brokerPortfolios=portfolios.filter(item=>item.broker_id===Number(brokerId))
+    const selected=brokerPortfolios.find(item=>item.base_currency_code==='USD'&&/\b(?:us|usa|global|trade)\b/i.test(item.name))
+      ?? brokerPortfolios.find(item=>item.base_currency_code==='USD')
+      ?? (brokerPortfolios.length===1?brokerPortfolios[0]:undefined)
+    if(selected)setPortfolioId(String(selected.id))
+  },[brokerId,imported.draft,portfolioId,portfolios])
+
+  useEffect(()=>{
+    if(!importedOption||securityId||securitiesLoading)return
+    const existing=securities.find(item=>[item.symbol,item.market_symbol].some(value=>value?.toUpperCase()===importedOption.symbol))
+    if(existing){setSecurityId(String(existing.id));return}
+    if(registeringImportedOption.current===importedOption.symbol)return
+    registeringImportedOption.current=importedOption.symbol
+    const label=`${importedOption.underlying} ${importedOption.expiry} ${importedOption.strike} ${importedOption.optionType==='CALL'?'Call':'Put'}`
+    registerMarketSecurity({symbol:importedOption.symbol,market_symbol:importedOption.symbol,name:label,name_ar:null,name_en:label,security_type:'OPTION',exchange:'OPRA',currency_code:'USD'})
+      .then(async registered=>{await refreshSecurities();setSecurityId(String(registered.id))})
+      .catch(reason=>{registeringImportedOption.current='';setMessage(reason instanceof Error?reason.message:'Unable to register the option contract.')})
+  },[importedOption,refreshSecurities,securities,securitiesLoading,securityId])
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
