@@ -148,6 +148,13 @@ async def security_controls(request: Request, call_next):
                 is_mobile_device_request = request.url.path.startswith(mobile_device_paths)
                 if request.url.path not in public_web_paths and not is_mobile_device_request and session is None:
                     return _apply_security_headers(request, JSONResponse(status_code=401, content={"detail": {"key": "auth.required"}}))
+                if session is not None:
+                    # Reuse the identity already verified by the security
+                    # middleware. Endpoint dependencies still load and verify
+                    # the active User row, but no longer query the same web
+                    # session a second time for every API request.
+                    request.state.authenticated_user_id = session.user_id
+                    request.state.authenticated_security_version = session.security_version
                 if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in public_web_paths and not is_mobile_device_request:
                     if session is None or not csrf_is_valid(request, session):
                         return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": {"key": "auth.csrf_invalid"}}))

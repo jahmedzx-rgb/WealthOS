@@ -1,6 +1,7 @@
 from pathlib import Path
 import asyncio
 import re
+from types import SimpleNamespace
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -72,6 +73,51 @@ def test_rejected_api_responses_receive_the_same_privacy_headers(monkeypatch):
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["strict-transport-security"] == "max-age=31536000"
     assert response.headers["content-security-policy"]
+
+
+def test_verified_web_session_identity_is_reused_by_endpoint_dependencies(monkeypatch):
+    database = SimpleNamespace()
+    session = SimpleNamespace(user_id=17, security_version=4, csrf_hash="unused")
+    user = SimpleNamespace(id=17, is_active=True, security_state_version=4)
+
+    class UserQuery:
+        def filter(self, *_criteria):
+            return self
+
+        def first(self):
+            return user
+
+    database.query = lambda _model: UserQuery()
+
+    class DatabaseContext:
+        def __enter__(self):
+            return database
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr("main.settings.WEB_MODE", True)
+    monkeypatch.setattr("main.SessionLocal", DatabaseContext)
+    monkeypatch.setattr("main.get_session", lambda db, token: session if db is database and token == "session-token" else None)
+    request = Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/account/me",
+        "headers": [(b"cookie", b"__Host-wealthos-session=session-token")],
+    })
+
+    async def call_next(next_request):
+        from app.api.v1 import account
+
+        assert next_request.state.authenticated_user_id == 17
+        assert next_request.state.authenticated_security_version == 4
+        monkeypatch.setattr(account, "get_session", lambda *_args: (_ for _ in ()).throw(AssertionError("session queried twice")))
+        assert account.current_user(next_request, database) is user
+        return Response()
+
+    response = asyncio.run(security_controls(request, call_next))
+
+    assert response.status_code == 200
 
 
 def test_frontend_bootstrap_assets_are_same_origin_and_allowed_by_csp():

@@ -187,11 +187,16 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             raise HTTPException(status_code=423, detail="Local setup is required.")
         return request
     if settings.WEB_MODE:
-        session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
-        if session is None:
-            raise HTTPException(status_code=401, detail={"key": "auth.required"})
-        user = db.query(User).filter(User.id == session.user_id, User.is_active.is_(True)).first()
-        if user is None or user.security_state_version != session.security_version:
+        user_id = getattr(request.state, "authenticated_user_id", None)
+        security_version = getattr(request.state, "authenticated_security_version", None)
+        if user_id is None or security_version is None:
+            session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
+            if session is None:
+                raise HTTPException(status_code=401, detail={"key": "auth.required"})
+            user_id = session.user_id
+            security_version = session.security_version
+        user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+        if user is None or user.security_state_version != security_version:
             raise HTTPException(status_code=401, detail={"key": "auth.session_invalid"})
         return user
     user = local_user(db)
