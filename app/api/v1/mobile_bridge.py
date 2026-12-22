@@ -671,16 +671,38 @@ def repair_specific_mobile_operations(
         .all())
     refreshed_ids = []
     unresolved_ids = []
+    owned_suffixes = _owned_account_suffixes(db, user.id)
     for operation in rows:
         evidence = (operation.source_text or "").split(" | ", 3)
-        body = evidence[3] if len(evidence) == 4 else operation.description or operation.source_text
+        if len(evidence) == 4:
+            sender, body = evidence[1], evidence[3]
+        else:
+            description = (operation.description or "").split(" · ", 1)
+            sender = description[0]
+            body = description[1] if len(description) == 2 else operation.source_text
         normalized_body = normalize(body)
-        detected_amount = amount_from_evidence(operation.source_text, operation.description)
+        try:
+            received_at = datetime.fromisoformat(operation.transaction_date or "")
+        except ValueError:
+            received_at = datetime.now(UTC)
+        parsed = parse_financial_message(sender, normalized_body, _aware(received_at))
+        detected_amount = parsed.amount if parsed is not None else amount_from_evidence(
+            operation.source_text, operation.description,
+        )
         if detected_amount is None:
             unresolved_ids.append(operation.id)
             continue
         operation.amount = detected_amount
-        if operation.currency is None:
+        if parsed is not None:
+            operation.operation_type = _owner_aware_operation_type(
+                parsed.operation_type, body or normalized_body, owned_suffixes,
+            )
+            operation.description = parsed.description
+            operation.currency = parsed.currency
+            operation.card_last4 = parsed.card_last4
+            operation.confidence = parsed.confidence
+            operation.source_text = parsed.source_text
+        elif operation.currency is None:
             operation.currency = currency_from(normalized_body)
         refreshed_ids.append(operation.id)
     db.commit()
