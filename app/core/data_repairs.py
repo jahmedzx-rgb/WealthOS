@@ -452,3 +452,52 @@ def backfill_snb_capital_november_sale_sms(db: Session) -> bool:
     if changed:
         db.commit()
     return changed
+
+
+def prefer_phone_synced_snb_capital_sale_sms(db: Session) -> bool:
+    """Keep the phone-synced sale evidence and retire temporary backfill rows.
+
+    The parser fix caused the phone to sync the originals immediately after the
+    guarded backfill was created. Exact production ids, order reference, status,
+    and confidence distinguish the temporary rows from the phone evidence.
+    """
+    changed = False
+    for operation_id in (2863, 2864):
+        operation = db.get(ImportedOperation, operation_id)
+        if (
+            operation is not None
+            and operation.status == "PENDING"
+            and operation.confidence == 96
+            and "012611110001106" in operation.description
+        ):
+            operation.status = "IGNORED"
+            changed = True
+
+    originals = {
+        2865: Decimal("25.49"),
+        2866: Decimal("76.44"),
+    }
+    for operation_id, amount in originals.items():
+        operation = db.get(ImportedOperation, operation_id)
+        if (
+            operation is None
+            or operation.status != "PENDING"
+            or operation.confidence != 84
+            or "012611110001106" not in operation.description
+        ):
+            continue
+        if (
+            operation.operation_type != "Trade"
+            or operation.manual_operation_type != "Trade"
+            or Decimal(operation.amount or 0) != amount
+        ):
+            operation.operation_type = "Trade"
+            operation.manual_operation_type = "Trade"
+            operation.classification_key = operation.classification_key or operation_feedback_key(operation)
+            operation.amount = amount
+            operation.currency = "SAR"
+            changed = True
+
+    if changed:
+        db.commit()
+    return changed

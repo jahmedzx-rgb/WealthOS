@@ -13,6 +13,7 @@ from app.core.data_repairs import (
     _WADAIE_INCOME_DESCRIPTION,
     backfill_snb_capital_november_sale_sms,
     match_snb_capital_november_statement,
+    prefer_phone_synced_snb_capital_sale_sms,
     reclassify_snb_capital_funding_as_wadaie_income,
     reclassify_wadaie_bank_receipts_as_income,
     repair_duplicate_snb_capital_transfer,
@@ -224,3 +225,36 @@ def test_missing_snb_capital_sale_sms_are_backfilled_once():
         ("Trade", Decimal("25.49"), "PENDING"),
         ("Trade", Decimal("76.44"), "PENDING"),
     ]
+
+
+def test_phone_synced_snb_sales_replace_temporary_backfill_rows():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, ImportBatch.__table__, ImportedOperation.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="dedupe@example.com", full_name="Dedupe Owner"))
+    db.add(ImportBatch(id=1, user_id=1, filename="sms.xml", file_size=1, file_type="application/xml"))
+    db.flush()
+    for operation_id, confidence, amount in (
+        (2863, 96, Decimal("25.49")),
+        (2864, 96, Decimal("76.44")),
+        (2865, 84, Decimal("25.49")),
+        (2866, 84, Decimal("101.93")),
+    ):
+        db.add(ImportedOperation(
+            id=operation_id, batch_id=1, operation_type="Trade",
+            description=f"SNB-Capital · 012611110001106 · {operation_id}",
+            amount=amount, currency="SAR", confidence=confidence,
+            source_text="SNB-Capital 012611110001106", status="PENDING",
+        ))
+    db.commit()
+
+    assert prefer_phone_synced_snb_capital_sale_sms(db) is True
+    assert prefer_phone_synced_snb_capital_sale_sms(db) is False
+    assert db.get(ImportedOperation, 2863).status == "IGNORED"
+    assert db.get(ImportedOperation, 2864).status == "IGNORED"
+    assert db.get(ImportedOperation, 2865).amount == Decimal("25.49")
+    assert db.get(ImportedOperation, 2866).amount == Decimal("76.44")
+    assert db.get(ImportedOperation, 2865).status == "PENDING"
+    assert db.get(ImportedOperation, 2866).status == "PENDING"
