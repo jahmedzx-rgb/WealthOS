@@ -15,7 +15,7 @@ def make_db():
     return sessionmaker(bind=engine)()
 
 
-def test_daily_refresh_runs_once_per_riyadh_day(monkeypatch):
+def test_hosted_refresh_runs_for_each_app_opening(monkeypatch):
     db = make_db()
     user = User(email="daily@example.com", full_name="Daily Refresh", is_active=True)
     db.add(user)
@@ -37,11 +37,7 @@ def test_daily_refresh_runs_once_per_riyadh_day(monkeypatch):
     second = DailyRefreshService(db, user.id).run()
 
     assert first["refreshed"] is True
-    assert second == {
-        "refreshed": False,
-        "last_refreshed_at": db.get(User, user.id).last_daily_refresh_at,
-        "reason": "already_refreshed_today",
-    }
+    assert second["refreshed"] is True
     assert first["market_prices"] == {"positions_checked": 3, "updated_count": 3, "failed_count": 0}
     assert first["distributions"] == {"positions_checked": 2, "created": 1}
-    assert calls == ["market", "distributions"]
+    assert calls == ["market", "distributions", "market", "distributions"]

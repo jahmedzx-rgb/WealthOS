@@ -12,6 +12,8 @@ def test_daily_refresh_runs_automatically_without_blocking_authenticated_pages()
     assert "refreshInBackground()" in BOOTSTRAP
     assert "wealthos-data-refreshed" in BOOTSTRAP
     assert "}, 500)" in BOOTSTRAP
+    assert "wealthos-daily-refresh-date" not in BOOTSTRAP
+    assert "localStorage.getItem" not in BOOTSTRAP
 
 
 def test_obsolete_delayed_browser_sync_is_removed():

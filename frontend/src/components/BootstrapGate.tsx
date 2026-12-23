@@ -21,14 +21,9 @@ async function refreshForToday() {
   }
 }
 
-const dailyRefreshKey = 'wealthos-daily-refresh-date'
-
 function refreshInBackground() {
-  const today = new Date().toLocaleDateString('en-CA')
-  if (window.localStorage.getItem(dailyRefreshKey) === today) return
   window.setTimeout(() => {
     void refreshForToday().then(() => {
-      window.localStorage.setItem(dailyRefreshKey, today)
       window.dispatchEvent(new CustomEvent('wealthos-data-refreshed'))
     }).catch(() => undefined)
   }, 500)
