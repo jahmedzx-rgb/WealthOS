@@ -12,6 +12,7 @@ import { getFinancialPlatforms, type FinancialPlatform } from '../services/finan
 
 const normalizeDigits=(value:string)=>value.replace(/[٠-٩]/g,digit=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace(/[۰-۹]/g,digit=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
 const accountLast4=(value:string)=>normalizeDigits(value).replace(/\D/g,'').slice(-4)
+const bankAccountLabel=(account:BankAccount,language:string)=>`${account.bank_name} · ${account.account_name} · ••••${accountLast4(account.account_identifier)} · ${account.currency_code} ${Number(account.current_balance).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}`
 const transferSuffixes=(value:string)=>{
   const text=normalizeDigits(value)
   const source=text.match(/(?:^|\s)(?:من|from)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
@@ -105,7 +106,7 @@ export default function TransferOperation() {
         ><option value="">{t('Select Source Account')}</option>{cashAccounts.map(account=><option value={account.code} key={account.code}>{account.name}</option>)}</select>
       </div>
 
-      {fromAccountCode==='1120'&&<div><label>{t('Source Bank Account')}</label><select value={fromBankAccountId} onChange={event=>setFromBankAccountId(event.target.value)}><option value="">{t('Select Source Bank Account')}</option>{bankAccounts.map(account=><option value={account.id} key={account.id}>{account.account_name} · {account.currency_code} {Number(account.current_balance).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
+      {fromAccountCode==='1120'&&<div><label>{t('Source Bank Account')}</label><select value={fromBankAccountId} onChange={event=>setFromBankAccountId(event.target.value)}><option value="">{t('Select Source Bank Account')}</option>{bankAccounts.map(account=><option value={account.id} key={account.id}>{bankAccountLabel(account,language)}</option>)}</select></div>}
 
       {fromAccountCode==='1130'&&<div><label>{t('Source Investment Platform')}</label><select value={fromPlatformId} onChange={event=>setFromPlatformId(event.target.value)}><option value="">{t('Select Source Platform')}</option>{platforms.filter(platform=>platform.id).map(platform=><option value={platform.id} key={platform.id}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
 
@@ -120,7 +121,7 @@ export default function TransferOperation() {
         ><option value="">{t('Select Destination Account')}</option>{cashAccounts.filter(account=>String(account.code)!==fromAccountCode||account.code===1120).map(account=><option value={account.code} key={account.code}>{account.name}</option>)}</select>
       </div>
 
-      {toAccountCode==='1120'&&<div><label>{t('Destination Bank Account')}</label><select value={toBankAccountId} onChange={event=>setToBankAccountId(event.target.value)}><option value="">{t('Select Destination Bank Account')}</option>{bankAccounts.filter(account=>String(account.id)!==fromBankAccountId).map(account=><option value={account.id} key={account.id}>{account.account_name} · {account.currency_code} {Number(account.current_balance).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
+      {toAccountCode==='1120'&&<div><label>{t('Destination Bank Account')}</label><select value={toBankAccountId} onChange={event=>setToBankAccountId(event.target.value)}><option value="">{t('Select Destination Bank Account')}</option>{bankAccounts.filter(account=>String(account.id)!==fromBankAccountId).map(account=><option value={account.id} key={account.id}>{bankAccountLabel(account,language)}</option>)}</select></div>}
 
       {toAccountCode==='1130'&&<div><label>{t('Destination Investment Platform')}</label><select value={toPlatformId} onChange={event=>setToPlatformId(event.target.value)}><option value="">{t('Select Destination Platform')}</option>{platforms.filter(platform=>platform.id&&String(platform.id)!==fromPlatformId).map(platform=><option value={platform.id} key={platform.id}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
 
