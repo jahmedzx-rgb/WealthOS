@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database.engine import get_db
 from app.document_imports.models import ImportBatch, ImportedOperation
-from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation
+from app.document_imports.classification_feedback import operation_feedback_key
+from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation, ImportedOperationTypeUpdate
 from app.api.v1.account import current_user
 from app.core.models.user import User
 from app.mobile_bridge.parser import amount_from_evidence, currency_from, normalize
@@ -145,7 +146,7 @@ def serialized_amount(item: ImportedOperation) -> float | None:
 
 
 def serialize_operation(item: ImportedOperation):
-    return {"id": item.id, "operation_reference": public_operation_reference(item.id), "operation_type": item.operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at}
+    return {"id": item.id, "operation_reference": public_operation_reference(item.id), "operation_type": item.operation_type, "manual_operation_type": item.manual_operation_type, "description": item.description, "amount": serialized_amount(item), "currency": item.currency, "transaction_date": item.transaction_date, "card_last4": item.card_last4, "confidence": item.confidence, "source_text": item.source_text, "status": item.status, "matched_entity_type": item.matched_entity_type, "matched_entity_id": item.matched_entity_id, "posting_reference": item.posting_reference, "posted_at": item.posted_at}
 
 
 def serialize_batch(batch: ImportBatch, operations=None):
@@ -181,7 +182,9 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
             new_operations.append(operation)
         elif item.status == "PENDING" and pending_by_source.get(import_source_identity(item)):
             operation = pending_by_source[import_source_identity(item)].pop(0)
-            for field in ("operation_type", "description", "amount", "currency", "transaction_date", "card_last4", "confidence", "source_text"):
+            for field in ("operation_type", "classification_key", "description", "amount", "currency", "transaction_date", "card_last4", "confidence", "source_text"):
+                if operation.manual_operation_type is not None and field == "operation_type":
+                    continue
                 setattr(operation, field, values[field])
             prior_batch = user_batch_by_id.get(operation.batch_id)
             operation.batch_id = batch.id
@@ -379,6 +382,28 @@ def delete_batch(batch_id: int, db: Session = Depends(get_db), user: User = Depe
     else:
         db.delete(batch)
     db.commit()
+
+
+@router.patch("/operations/{operation_id}/type")
+def update_operation_type(
+    operation_id: int,
+    request: ImportedOperationTypeUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    operation = (db.query(ImportedOperation).join(ImportBatch).filter(
+        ImportedOperation.id == operation_id,
+        ImportBatch.user_id == user.id,
+        ImportedOperation.status == "PENDING",
+    ).first())
+    if operation is None:
+        raise HTTPException(status_code=404, detail="Pending imported operation not found.")
+    operation.operation_type = request.operation_type
+    operation.manual_operation_type = request.operation_type
+    operation.classification_key = operation.classification_key or operation_feedback_key(operation)
+    db.commit()
+    db.refresh(operation)
+    return serialize_operation(operation)
 
 
 @router.patch("/operations/{operation_id}/{status}")

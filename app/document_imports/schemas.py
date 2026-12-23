@@ -5,6 +5,7 @@ from typing import Literal
 
 class ImportedOperationInput(BaseModel):
     operation_type: str
+    classification_key: str | None = Field(default=None, min_length=64, max_length=64)
     description: str
     amount: Decimal | None = None
     currency: str | None = None
@@ -26,3 +27,10 @@ class ImportedOperationConfirmation(BaseModel):
     posting_reference: str = Field(min_length=3, max_length=120)
     matched_entity_type: str | None = Field(default=None, max_length=40)
     matched_entity_id: int | None = Field(default=None, gt=0)
+
+
+class ImportedOperationTypeUpdate(BaseModel):
+    operation_type: Literal[
+        "Income", "Expense", "Transfer", "Card payment", "Trade",
+        "Deposit", "Property", "Unclassified",
+    ]

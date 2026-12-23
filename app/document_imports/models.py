@@ -28,6 +28,8 @@ class ImportedOperation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id", ondelete="CASCADE"), index=True)
     operation_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    manual_operation_type: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    classification_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     currency: Mapped[str | None] = mapped_column(String(10), nullable=True)

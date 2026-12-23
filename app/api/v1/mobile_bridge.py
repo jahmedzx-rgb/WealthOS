@@ -17,6 +17,7 @@ from app.core.models.user import User
 from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.document_imports.classification_feedback import classification_feedback_key, learned_operation_type
 from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
@@ -169,6 +170,19 @@ def _owner_aware_operation_type(
         # account is one of the user's registered accounts.
         return "Income"
     return operation_type
+
+
+def _feedback_aware_operation_type(
+    db: Session,
+    user_id: int,
+    sender: str,
+    body: str,
+    parsed_type: str,
+    owned_account_suffixes: set[str],
+) -> tuple[str, str]:
+    key = classification_feedback_key(sender, body)
+    learned = learned_operation_type(db, user_id, key)
+    return learned or _owner_aware_operation_type(parsed_type, body, owned_account_suffixes), key
 
 # Trusted financial senders that must remain available for the private bridge
 # even when an older paired device still has a cached allowlist.
@@ -455,11 +469,13 @@ def reparse_unlinked_mobile_messages(
         parsed = parse_financial_message(message.sender, message.body, _aware(message.received_at))
         if parsed is None:
             continue
+        operation_type, feedback_key = _feedback_aware_operation_type(
+            db, user.id, message.sender, message.body, parsed.operation_type, owned_suffixes,
+        )
         parsed_rows.append(message)
         inputs.append(ImportedOperationInput(
-            operation_type=_owner_aware_operation_type(
-                parsed.operation_type, message.body, owned_suffixes,
-            ),
+            operation_type=operation_type,
+            classification_key=feedback_key,
             description=parsed.description,
             amount=parsed.amount,
             currency=parsed.currency,
@@ -547,9 +563,12 @@ def refresh_incomplete_mobile_operations(
             continue
         operation.amount = detected_amount
         if parsed is not None:
-            operation.operation_type = _owner_aware_operation_type(
-                parsed.operation_type, body or normalized_body, owned_suffixes,
+            feedback_type, feedback_key = _feedback_aware_operation_type(
+                db, user.id, sender, body or normalized_body, parsed.operation_type, owned_suffixes,
             )
+            if operation.manual_operation_type is None:
+                operation.operation_type = feedback_type
+            operation.classification_key = operation.classification_key or feedback_key
             operation.description = parsed.description
             operation.currency = parsed.currency
             operation.card_last4 = parsed.card_last4
@@ -584,6 +603,7 @@ def reclassify_pending_outgoing_transfers(
             ImportBatch.user_id == user.id,
             ImportedOperation.status == "PENDING",
             ImportedOperation.operation_type.in_(("Transfer", "Income")),
+            ImportedOperation.manual_operation_type.is_(None),
         ))
     # Imported dates can be ISO or day-first depending on the historical
     # source. Comparing them as database strings silently skips values such as
@@ -730,9 +750,12 @@ def repair_specific_mobile_operations(
             continue
         operation.amount = detected_amount
         if parsed is not None:
-            operation.operation_type = _owner_aware_operation_type(
-                parsed.operation_type, body or normalized_body, owned_suffixes,
+            feedback_type, feedback_key = _feedback_aware_operation_type(
+                db, user.id, sender, body or normalized_body, parsed.operation_type, owned_suffixes,
             )
+            if operation.manual_operation_type is None:
+                operation.operation_type = feedback_type
+            operation.classification_key = operation.classification_key or feedback_key
             operation.description = parsed.description
             operation.currency = parsed.currency
             operation.card_last4 = parsed.card_last4
@@ -807,10 +830,12 @@ def ingest_messages(
             # and historical reconciliation instead of losing evidence.
             unparsed_messages.append((message, received_at, content_hash))
             continue
+        operation_type, feedback_key = _feedback_aware_operation_type(
+            db, device.user_id, message.sender, message.body, parsed.operation_type, owned_suffixes,
+        )
         accepted_inputs.append(ImportedOperationInput(
-            operation_type=_owner_aware_operation_type(
-                parsed.operation_type, message.body, owned_suffixes,
-            ),
+            operation_type=operation_type,
+            classification_key=feedback_key,
             description=parsed.description,
             amount=parsed.amount,
             currency=parsed.currency,

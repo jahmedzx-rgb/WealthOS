@@ -7,11 +7,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import app.database.model_registry  # noqa: F401
-from app.api.v1.document_imports import delete_batch, pending_batches, pending_operations_page, reject_file_imports, save_batch
+from app.api.v1.document_imports import delete_batch, pending_batches, pending_operations_page, reject_file_imports, save_batch, update_operation_type
+from app.api.v1.mobile_bridge import reclassify_pending_outgoing_transfers
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
-from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
+from app.document_imports.classification_feedback import classification_feedback_key, learned_operation_type
+from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput, ImportedOperationTypeUpdate
 
 
 def make_db():
@@ -22,6 +24,48 @@ def make_db():
 
 def operation(source_text: str, amount: str = "961.67"):
     return ImportedOperationInput(operation_type="Trade", description=source_text, amount=Decimal(amount), transaction_date="03/03/2026", confidence=90, source_text=source_text)
+
+
+def test_manual_queue_type_is_preserved_and_teaches_matching_messages():
+    db = make_db()
+    user = User(email="classification-feedback@example.com", full_name="Classification Feedback")
+    db.add(user); db.flush()
+    body = "حوالة واردة بمبلغ SAR 500 إلى حساب **3774 بتاريخ 01/11/2026"
+    batch = ImportBatch(user_id=user.id, filename="phone.sms.xml", file_size=10, file_type="application/xml")
+    db.add(batch); db.flush()
+    item = ImportedOperation(
+        batch_id=batch.id, operation_type="Transfer", description=f"WADAIE · {body}",
+        amount=Decimal("500"), currency="SAR", transaction_date="2026-11-01T19:20:00+03:00",
+        confidence=90, source_text=f"2026-11-01T19:20:00+03:00 | WADAIE | BANK | {body}", status="PENDING",
+    )
+    db.add(item); db.commit()
+
+    updated = update_operation_type(item.id, ImportedOperationTypeUpdate(operation_type="Income"), db, user)
+    assert updated["operation_type"] == "Income"
+    assert updated["manual_operation_type"] == "Income"
+
+    reclassify_pending_outgoing_transfers(db=db, user=user, since=date(2026, 11, 1))
+    persisted = db.get(ImportedOperation, item.id)
+    assert persisted.operation_type == "Income"
+    assert learned_operation_type(db, user.id, persisted.classification_key) == "Income"
+    assert classification_feedback_key("WADAIE", body.replace("500", "725").replace("01/11/2026", "04/11/2026")) == persisted.classification_key
+
+
+def test_conflicting_manual_feedback_does_not_force_an_ambiguous_type():
+    db = make_db()
+    user = User(email="ambiguous-feedback@example.com", full_name="Ambiguous Feedback")
+    db.add(user); db.flush()
+    body = "حوالة واردة بمبلغ SAR 500 إلى حساب **3774 بتاريخ 01/11/2026"
+    key = classification_feedback_key("WADAIE", body)
+    batch = ImportBatch(user_id=user.id, filename="phone.sms.xml", file_size=10, file_type="application/xml")
+    db.add(batch); db.flush()
+    db.add_all([
+        ImportedOperation(batch_id=batch.id, operation_type="Income", manual_operation_type="Income", classification_key=key, description=f"WADAIE · {body}", amount=Decimal("500"), currency="SAR", confidence=90, source_text=body, status="PENDING"),
+        ImportedOperation(batch_id=batch.id, operation_type="Transfer", manual_operation_type="Transfer", classification_key=key, description=f"WADAIE · {body}", amount=Decimal("500"), currency="SAR", confidence=90, source_text=body, status="PENDING"),
+    ])
+    db.commit()
+
+    assert learned_operation_type(db, user.id, key) is None
 
 
 def test_direct_file_import_endpoint_is_retired():
