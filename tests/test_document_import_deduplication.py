@@ -145,6 +145,25 @@ def test_pending_operations_page_filters_the_entire_queue_before_pagination():
     assert result["pages"] == 1
 
 
+def test_pending_operations_page_sorts_mixed_date_formats_by_actual_time():
+    db = make_db()
+    user = User(email="mixed-date-review@example.com", full_name="Mixed Date Review Test")
+    db.add(user)
+    db.commit()
+    batch = ImportBatch(user_id=user.id, filename="phone.xml", file_size=100, file_type="application/xml")
+    batch.operations = [
+        ImportedOperation(operation_type="Expense", description="Fuel", amount=Decimal("136.91"), transaction_date="2026-11-03T07:39:00+03:00", confidence=90, source_text="Fuel", status="PENDING"),
+        ImportedOperation(operation_type="Card payment", description="Card payment", amount=Decimal("400"), transaction_date="03/11/2026 11:11", confidence=90, source_text="Card payment", status="PENDING"),
+        ImportedOperation(operation_type="Income", description="Cashback", amount=Decimal("0.22"), transaction_date="2026-11-03T18:11:00+03:00", confidence=90, source_text="Cashback", status="PENDING"),
+    ]
+    db.add(batch)
+    db.commit()
+
+    result = pending_operations_page(page=1, page_size=10, db=db, user=user)
+
+    assert [item["description"] for item in result["items"]] == ["Cashback", "Card payment", "Fuel"]
+
+
 def test_reimport_refreshes_repeated_identical_sms_one_at_a_time():
     db = make_db()
     user = User(email="sms-repeat@example.com", full_name="SMS Repeat Test")

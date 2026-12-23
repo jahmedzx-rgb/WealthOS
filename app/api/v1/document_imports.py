@@ -23,6 +23,40 @@ def public_operation_reference(operation_id: int) -> str:
     return f"OP-{operation_id:09d}"
 
 
+def pending_operation_sort_key(operation: ImportedOperation) -> tuple[float, int]:
+    """Sort mixed legacy and phone dates by their actual instant, not raw text."""
+    raw = (operation.transaction_date or "").strip()
+    parsed: datetime | None = None
+    if raw:
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            for pattern in (
+                "%d/%m/%Y %H:%M",
+                "%d-%m-%Y %H:%M",
+                "%d/%m/%y %H:%M",
+                "%d-%m-%y %H:%M",
+                "%d/%m/%Y",
+                "%d-%m-%Y",
+                "%d/%m/%y",
+                "%d-%m-%y",
+            ):
+                try:
+                    parsed = datetime.strptime(raw, pattern)
+                    break
+                except ValueError:
+                    continue
+    if parsed is None:
+        timestamp = float("-inf")
+    else:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        else:
+            parsed = parsed.astimezone(UTC)
+        timestamp = parsed.timestamp()
+    return timestamp, operation.id or 0
+
+
 def operation_identity(item) -> tuple:
     day, source = import_source_identity(item)
     return (item.operation_type.lower(), day, source)
@@ -270,13 +304,21 @@ def pending_operations_page(
     total = pending.count()
     pages = max(1, math.ceil(total / page_size))
     current_page = min(page, pages)
-    items = (
-        pending.options(joinedload(ImportedOperation.batch))
-        .order_by(ImportedOperation.transaction_date.desc(), ImportedOperation.id.desc())
-        .offset((current_page - 1) * page_size)
-        .limit(page_size)
+    ordered_references = pending.with_entities(
+        ImportedOperation.id,
+        ImportedOperation.transaction_date,
+    ).all()
+    ordered_references.sort(key=pending_operation_sort_key, reverse=True)
+    page_start = (current_page - 1) * page_size
+    page_ids = [item.id for item in ordered_references[page_start:page_start + page_size]]
+    page_items = (
+        db.query(ImportedOperation)
+        .options(joinedload(ImportedOperation.batch))
+        .filter(ImportedOperation.id.in_(page_ids))
         .all()
-    )
+    ) if page_ids else []
+    items_by_id = {item.id: item for item in page_items}
+    items = [items_by_id[item_id] for item_id in page_ids]
     batches = (
         db.query(ImportBatch)
         .filter(ImportBatch.user_id == user.id, ImportBatch.status == "PENDING_REVIEW")
