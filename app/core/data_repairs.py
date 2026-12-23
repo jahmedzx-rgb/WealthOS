@@ -809,8 +809,12 @@ def post_confirmed_abyan_us_november_calls(db: Session) -> bool:
                 commission=commission,
                 trade_date=trade_date,
             )
-        except ValueError:
+        except ValueError as exc:
             db.rollback()
+            print(
+                f"Skipped confirmed Abyan operation {operation_id} ({symbol}): {exc}",
+                flush=True,
+            )
             continue
 
         trade = result["trade"]
