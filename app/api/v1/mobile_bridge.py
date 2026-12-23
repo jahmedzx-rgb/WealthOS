@@ -763,6 +763,8 @@ def ingest_messages(
     accepted_messages = []
     unparsed_messages = []
     duplicates = ignored = 0
+    seen_source_ids: set[str] = set()
+    seen_content_hashes: set[str] = set()
     allowlist = set(_effective_sender_allowlist(device))
     owned_suffixes = _owned_account_suffixes(db, device.user_id)
     for message in payload.messages:
@@ -782,6 +784,16 @@ def ingest_messages(
         content_hash = sha256(
             f"{message.sender.strip().casefold()}|{received_at.isoformat()}|{message.body.strip()}".encode("utf-8")
         ).hexdigest()
+        # Large history exports can contain overlapping Google Messages
+        # windows.  Detect duplicates inside the submitted batch before any
+        # database write; otherwise one repeated row can roll back the whole
+        # batch and make successfully submitted messages appear accounted for
+        # even though they were never stored.
+        if message.source_id in seen_source_ids or content_hash in seen_content_hashes:
+            duplicates += 1
+            continue
+        seen_source_ids.add(message.source_id)
+        seen_content_hashes.add(content_hash)
         exists = db.query(MobileMessage.id).filter(
             ((MobileMessage.device_id == device.id) & (MobileMessage.source_id == message.source_id))
             | ((MobileMessage.user_id == device.user_id) & (MobileMessage.content_hash == content_hash))
@@ -872,7 +884,12 @@ def ingest_messages(
         user = db.get(User, device.user_id)
         if user is not None:
             post_confirmed_distributions(since=first_date, db=db, user=user)
+    submitted = len(payload.messages)
+    accounted = len(accepted_inputs) + len(unparsed_messages) + duplicates + ignored
     return {
+        "submitted": submitted,
+        "accounted": accounted,
+        "complete": accounted == submitted,
         "accepted": len(accepted_inputs),
         "captured": len(accepted_inputs) + len(unparsed_messages),
         "unparsed": len(unparsed_messages),

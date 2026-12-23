@@ -522,11 +522,40 @@ def test_pairing_and_ingestion_create_one_review_operation_and_dedupe():
     assert first["review_required"] is True
     assert second["accepted"] == 0
     assert second["duplicates"] == 1
+    assert first["submitted"] == first["accounted"] == 1
+    assert first["complete"] is True
     assert db.query(MobileMessage).count() == 1
     operation = db.query(ImportedOperation).one()
     assert operation.status == "PENDING"
     assert operation.amount == 48.75
     assert operation.card_last4 == "7304"
+
+
+def test_history_batch_accounts_for_overlapping_messages_without_rolling_back_unique_rows():
+    db = make_db()
+    user = User(email="history-overlap@example.com", full_name="History Overlap", is_active=True)
+    db.add(user)
+    db.commit()
+    pairing = create_pairing(PairingCreate(sender_allowlist=["SNB"]), db, user)
+    claimed = claim_pairing(PairingClaim(
+        pairing_secret=pairing["pairing_secret"], device_name="Ahmed Phone",
+        installation_id="installation-history-overlap", app_version="0.3.0", os_version="Android 15",
+    ), request(), db)
+    device = db.query(MobileDevice).filter_by(public_id=claimed["device_id"]).one()
+    purchase = MobileMessageInput(
+        source_id="history-snb-80", sender="SNB-AlAhli",
+        body="شراء-POS بـ SAR 80.00 من Raghad Lu إئتمانية **1170 (Mada Pay) في 03/11/26 21:28 الصرف المتبقي SAR 363.47",
+        received_at=datetime(2026, 11, 3, 18, 28, tzinfo=UTC),
+    )
+
+    result = ingest_messages(MobileMessageBatch(messages=[purchase, purchase], history_sync=True), db, device)
+
+    assert result["submitted"] == result["accounted"] == 2
+    assert result["complete"] is True
+    assert result["accepted"] == 1
+    assert result["duplicates"] == 1
+    assert db.query(MobileMessage).count() == 1
+    assert db.query(ImportedOperation).count() == 1
 
 
 def test_built_in_abyan_trade_sender_is_accepted_for_existing_device_allowlist():
