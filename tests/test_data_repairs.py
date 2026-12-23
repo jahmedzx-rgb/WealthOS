@@ -84,6 +84,11 @@ def test_known_snb_capital_double_post_is_repaired_once():
     assert db.get(Portfolio, 1).cash_balance == Decimal("271.67")
     assert db.get(ImportedOperation, 2580).posting_reference == "transfer:1"
 
+    # Production retained the older generic transfer reference after the
+    # duplicate was removed. The income repair must support that exact state.
+    db.get(JournalEntry, 1).related_reference = "account-transfer:1120:1130"
+    db.commit()
+
     assert reclassify_snb_capital_funding_as_wadaie_income(db) is True
     assert reclassify_snb_capital_funding_as_wadaie_income(db) is False
 

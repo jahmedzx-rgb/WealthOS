@@ -130,20 +130,26 @@ def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
     unchanged. Exact references, text, accounts, and amounts make this a one-time
     guarded repair.
     """
-    operation = db.get(ImportedOperation, 2580)
-    if operation is None or operation.posting_reference is None:
-        return False
-
-    entry = (
+    # The production entry predates the import-aware reference format and still
+    # carries the generic ledger-to-ledger reference. Identify it by the full SMS
+    # text plus the exact two accounting lines below instead of assuming that a
+    # later repair already rewrote its reference.
+    entries = (
         db.query(JournalEntry)
         .filter(
-            JournalEntry.user_id == operation.batch.user_id,
-            JournalEntry.related_reference == "account-transfer:imported:2580",
             JournalEntry.description == _SNB_CAPITAL_TRANSFER_DESCRIPTION,
+            JournalEntry.related_reference.in_(
+                ("account-transfer:1120:1130", "account-transfer:imported:2580")
+            ),
         )
-        .one_or_none()
+        .all()
     )
-    if entry is None or operation.posting_reference != f"transfer:{entry.id}":
+    if len(entries) != 1:
+        return False
+    entry = entries[0]
+
+    operation = db.get(ImportedOperation, 2580)
+    if operation is not None and operation.batch.user_id != entry.user_id:
         return False
 
     lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).all()
@@ -186,8 +192,9 @@ def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
     bank_line.account_id = income_account.id
     entry.description = _WADAIE_INCOME_DESCRIPTION
     entry.related_reference = "deposit-income:imported:2580"
-    operation.operation_type = "Income"
-    operation.description = _WADAIE_INCOME_DESCRIPTION
-    operation.posting_reference = f"income:{entry.id}"
+    if operation is not None:
+        operation.operation_type = "Income"
+        operation.description = _WADAIE_INCOME_DESCRIPTION
+        operation.posting_reference = f"income:{entry.id}"
     db.commit()
     return True
