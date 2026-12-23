@@ -130,6 +130,57 @@ def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
     unchanged. Exact references, text, accounts, and amounts make this a one-time
     guarded repair.
     """
+    interest_income = (
+        db.query(Account)
+        .filter(Account.name == "Interest Income", Account.is_active.is_(True))
+        .one_or_none()
+    )
+    if interest_income is None:
+        return False
+
+    # Repair the intermediate state created by the first production pass, where
+    # legacy chart code 4400 was named Rental Income. Do not touch cash balances
+    # again: the source-bank reversal was already applied by that pass.
+    corrected_entry = (
+        db.query(JournalEntry)
+        .filter(
+            JournalEntry.description == _WADAIE_INCOME_DESCRIPTION,
+            JournalEntry.related_reference == "deposit-income:imported:2580",
+        )
+        .one_or_none()
+    )
+    if corrected_entry is not None:
+        corrected_lines = (
+            db.query(JournalLine)
+            .filter(JournalLine.journal_entry_id == corrected_entry.id)
+            .all()
+        )
+        brokerage_line = next(
+            (
+                line for line in corrected_lines
+                if line.account.code == 1130
+                and Decimal(line.debit) == _TRANSFER_AMOUNT
+                and Decimal(line.credit) == 0
+            ),
+            None,
+        )
+        income_line = next(
+            (
+                line for line in corrected_lines
+                if line.account.account_type == "REVENUE"
+                and Decimal(line.debit) == 0
+                and Decimal(line.credit) == _TRANSFER_AMOUNT
+            ),
+            None,
+        )
+        if len(corrected_lines) != 2 or brokerage_line is None or income_line is None:
+            return False
+        if income_line.account_id == interest_income.id:
+            return False
+        income_line.account_id = interest_income.id
+        db.commit()
+        return True
+
     # The production entry predates the import-aware reference format and still
     # carries the generic ledger-to-ledger reference. Identify it by the full SMS
     # text plus the exact two accounting lines below instead of assuming that a
@@ -182,14 +233,13 @@ def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
         ).all()
         if _last_four(account.account_identifier_normalized or account.account_identifier) == "2305"
     ]
-    income_account = db.query(Account).filter(Account.code == 4400).one_or_none()
-    if len(bank_candidates) != 1 or income_account is None:
+    if len(bank_candidates) != 1:
         return False
 
     bank_candidates[0].current_balance = (
         Decimal(bank_candidates[0].current_balance) + _TRANSFER_AMOUNT
     )
-    bank_line.account_id = income_account.id
+    bank_line.account_id = interest_income.id
     entry.description = _WADAIE_INCOME_DESCRIPTION
     entry.related_reference = "deposit-income:imported:2580"
     if operation is not None:
