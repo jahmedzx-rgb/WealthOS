@@ -40,6 +40,7 @@ async def lifespan(_app: FastAPI):
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
+        post_snb_capital_november_statement,
         prefer_phone_synced_snb_capital_sale_sms,
         reclassify_snb_capital_funding_as_wadaie_income,
         reclassify_wadaie_bank_receipts_as_income,
@@ -54,6 +55,7 @@ async def lifespan(_app: FastAPI):
             match_snb_capital_november_statement(db)
             backfill_snb_capital_november_sale_sms(db)
             prefer_phone_synced_snb_capital_sale_sms(db)
+            post_snb_capital_november_statement(db)
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),

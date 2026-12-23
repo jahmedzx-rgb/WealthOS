@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
@@ -13,6 +14,14 @@ from app.document_imports.classification_feedback import classification_feedback
 from app.investing.models.broker import Broker
 from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
+from app.investing.models.security import Security
+from app.investing.application.buy_stock_service import BuyStockService
+from app.investing.application.sell_stock_service import SellStockService
+from app.accounting.application.add_cash_service import AddCashService
+from app.accounting.schemas.add_cash import AddCashRequest
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.account_resolver import AccountResolver
+from app.accounting.services.ledger_service import LedgerService
 
 
 _SNB_CAPITAL_TRANSFER_DESCRIPTION = (
@@ -65,6 +74,26 @@ _SNB_CAPITAL_NOVEMBER_SALE_SMS = (
         "المحفظة 01124848145 العمولة: 0.17 ريال. ضريبة القيمة المضافة 0.02 ريال، "
         "المبلغ المنفذ: 101.93 ريال.",
     ),
+)
+
+_SNB_CAPITAL_NOVEMBER_POSTING_PLAN = (
+    # operation, kind, symbol, quantity, price, all-in fee / cash amount
+    (2581, "BUY", "4347", Decimal("12"), Decimal("7.79"), Decimal("0.16")),
+    (2582, "BUY", "4703", Decimal("1"), Decimal("6.74"), Decimal("0.01")),
+    (2865, "SELL", "4347", Decimal("3"), Decimal("8.51"), Decimal("0.04")),
+    (2866, "SELL", "4347", Decimal("9"), Decimal("8.51"), Decimal("0.15")),
+    (2566, "TRANSFER", None, None, None, Decimal("22.10")),
+    (2567, "BUY", "4703", Decimal("13"), Decimal("6.61"), Decimal("0.14")),
+    (2568, "BUY", "4703", Decimal("5"), Decimal("6.61"), Decimal("0.07")),
+    (2569, "BUY", "4348", Decimal("1"), Decimal("5.36"), Decimal("0.01")),
+    (2570, "INCOME", None, None, None, Decimal("8.03")),
+    (2571, "BUY", "6015", Decimal("3"), Decimal("2.68"), Decimal("0.01")),
+    (2572, "INCOME", None, None, None, Decimal("205.15")),
+    (2573, "BUY", "9403", Decimal("22"), Decimal("8.17"), Decimal("0.31")),
+    (2574, "BUY", "4348", Decimal("4"), Decimal("5.13"), Decimal("0.03")),
+    (2575, "BUY", "6015", Decimal("1"), Decimal("2.68"), Decimal("0.00")),
+    (2578, "INCOME", None, None, None, Decimal("4.32")),
+    (2579, "BUY", "6015", Decimal("2"), Decimal("2.64"), Decimal("0.01")),
 )
 
 
@@ -500,4 +529,168 @@ def prefer_phone_synced_snb_capital_sale_sms(db: Session) -> bool:
 
     if changed:
         db.commit()
+    return changed
+
+
+def post_snb_capital_november_statement(db: Session) -> bool:
+    """Post the reconciled AlAhli Tadawul November statement exactly once.
+
+    The plan is deliberately tied to the verified queue rows and to the single
+    Saudi Stocks portfolio at AlAhli Tadawul.  Rows for the owner's other AlAhli
+    investment account are intentionally outside the plan.
+    """
+    operation_ids = [item[0] for item in _SNB_CAPITAL_NOVEMBER_POSTING_PLAN]
+    operations = {
+        item.id: item
+        for item in (
+            db.query(ImportedOperation)
+            .join(ImportBatch)
+            .filter(ImportedOperation.id.in_(operation_ids))
+            .all()
+        )
+    }
+    if set(operations) != set(operation_ids):
+        return False
+
+    user_ids = {item.batch.user_id for item in operations.values()}
+    if len(user_ids) != 1:
+        return False
+    user_id = user_ids.pop()
+
+    portfolio = (
+        db.query(Portfolio)
+        .join(Entity, Entity.id == Portfolio.entity_id)
+        .join(Broker, Broker.id == Portfolio.broker_id)
+        .filter(
+            Entity.user_id == user_id,
+            Portfolio.name == "Saudi Stocks",
+            Broker.name == "AlAhli Tadawul",
+        )
+        .one_or_none()
+    )
+    if portfolio is None or portfolio.broker_id is None:
+        return False
+
+    bank_candidates = [
+        account
+        for account in db.query(BankAccount).filter(
+            BankAccount.user_id == user_id,
+            BankAccount.bank_name.ilike("%SNB%"),
+        ).all()
+        if _last_four(account.account_identifier_normalized or account.account_identifier) == "2305"
+    ]
+    if len(bank_candidates) != 1:
+        return False
+    source_bank = bank_candidates[0]
+
+    symbols = {item[2] for item in _SNB_CAPITAL_NOVEMBER_POSTING_PLAN if item[2]}
+    securities = {
+        item.symbol: item
+        for item in db.query(Security).filter(Security.symbol.in_(symbols)).all()
+    }
+    if set(securities) != symbols:
+        return False
+
+    # Refuse to post if any pending row no longer matches the reconciled cash
+    # effect or its original SNB Capital evidence. Confirmed rows are safe skips.
+    for operation_id, kind, _symbol, quantity, price, fee_or_amount in _SNB_CAPITAL_NOVEMBER_POSTING_PLAN:
+        operation = operations[operation_id]
+        if operation.status == "CONFIRMED" and operation.posting_reference:
+            continue
+        if operation.status != "PENDING" or operation.posting_reference:
+            return False
+        evidence = f"{operation.description}\n{operation.source_text}"
+        if "SNB-Capital" not in evidence:
+            return False
+        expected = fee_or_amount
+        if kind == "BUY":
+            expected = quantity * price + fee_or_amount
+        elif kind == "SELL":
+            expected = quantity * price - fee_or_amount
+        if Decimal(operation.amount or 0) != expected.quantize(Decimal("0.01")):
+            return False
+
+    changed = False
+    for operation_id, kind, symbol, quantity, price, fee_or_amount in _SNB_CAPITAL_NOVEMBER_POSTING_PLAN:
+        operation = operations[operation_id]
+        if operation.status == "CONFIRMED" and operation.posting_reference:
+            continue
+
+        raw_date = (operation.transaction_date or "2026-11-01").replace("Z", "+00:00")
+        trade_date = datetime.fromisoformat(raw_date)
+        if trade_date.tzinfo is None:
+            trade_date = trade_date.replace(tzinfo=UTC)
+
+        if kind == "BUY":
+            result = BuyStockService(db, user_id).buy(
+                portfolio_id=portfolio.id,
+                broker_id=portfolio.broker_id,
+                security_id=securities[symbol].id,
+                quantity=quantity,
+                price=price,
+                commission=fee_or_amount,
+                trade_date=trade_date,
+            )
+            trade = result["trade"]
+            entry = result["journal_entry"]
+            operation.matched_entity_type = "trade"
+            operation.matched_entity_id = trade.id
+            operation.posting_reference = f"trade:{trade.id}"
+        elif kind == "SELL":
+            result = SellStockService(db, user_id).sell(
+                portfolio_id=portfolio.id,
+                broker_id=portfolio.broker_id,
+                security_id=securities[symbol].id,
+                quantity=quantity,
+                price=price,
+                commission=fee_or_amount,
+                trade_date=trade_date,
+            )
+            trade = result["trade"]
+            entry = result["journal_entry"]
+            operation.matched_entity_type = "trade"
+            operation.matched_entity_id = trade.id
+            operation.posting_reference = f"trade:{trade.id}"
+        elif kind == "TRANSFER":
+            entry = AddCashService(db, user_id).execute(AddCashRequest(
+                portfolio_id=portfolio.id,
+                source_bank_account_id=source_bank.id,
+                amount=fee_or_amount,
+                transaction_date=trade_date,
+                description=operation.description[:255],
+            ))
+            operation.matched_entity_type = "journal_entry"
+            operation.matched_entity_id = entry.id
+            operation.posting_reference = f"transfer:{entry.id}"
+        else:
+            resolver = AccountResolver(db)
+            entry = LedgerService(db).post(
+                user_id=user_id,
+                description=operation.description[:255],
+                transaction_date=trade_date,
+                related_reference=f"imported-operation:{operation.id}",
+                lines=[
+                    JournalLineInput(
+                        account_id=resolver.get_brokerage_cash_account().id,
+                        debit=fee_or_amount,
+                        credit=Decimal("0.00"),
+                    ),
+                    JournalLineInput(
+                        account_id=resolver.get_dividend_income_account().id,
+                        debit=Decimal("0.00"),
+                        credit=fee_or_amount,
+                    ),
+                ],
+            )
+            portfolio.cash_balance = Decimal(portfolio.cash_balance) + fee_or_amount
+            operation.matched_entity_type = "journal_entry"
+            operation.matched_entity_id = entry.id
+            operation.posting_reference = f"income:{entry.id}"
+
+        entry.related_reference = f"imported-operation:{operation.id}"
+        operation.status = "CONFIRMED"
+        operation.posted_at = datetime.now(UTC)
+        db.commit()
+        changed = True
+
     return changed
