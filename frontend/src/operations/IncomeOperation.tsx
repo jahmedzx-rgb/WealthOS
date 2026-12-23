@@ -162,7 +162,7 @@ export default function IncomeOperation() {
   useEffect(()=>{
     if(!imported.draft)return
     const text=`${imported.draft.description} ${imported.draft.source_text}`.toLowerCase()
-    const inferred=/rent|إيجار|ايجار/.test(text)?'RENTAL':/dividend|distribution|توزيع/.test(text)?'DIVIDEND':/interest|yield|فائدة|عائد/.test(text)?'INTEREST':/salary|راتب/.test(text)?'SALARY':'OTHER'
+    const inferred=/cashback|cash back|استرجاع نقدي|استرداد نقدي/.test(text)?'CASHBACK':/rent|إيجار|ايجار/.test(text)?'RENTAL':/dividend|distribution|توزيع/.test(text)?'DIVIDEND':/interest|yield|فائدة|عائد/.test(text)?'INTEREST':/salary|راتب/.test(text)?'SALARY':'OTHER'
     if(!activeIncomeSources.includes(inferred))setActiveIncomeSources(current=>[...current,inferred])
     setIncomeSource(inferred)
     setAmount(imported.draft.amount==null?'':String(Math.abs(imported.draft.amount)))
@@ -248,6 +248,15 @@ export default function IncomeOperation() {
   const platformDestinationOptions={label:t('Investment Platforms'),options:investmentPlatforms.filter(platform=>platform.id).map(platform=>({value:`platform:${platform.id}`,label:`${language==='ar'?platform.name_ar:platform.name} · ${platform.currency_code??'SAR'}`}))}
   const destinationOptions=isCashback?[cardDestinationOptions,bankDestinationOptions]:[bankDestinationOptions,platformDestinationOptions]
   const destinationLabel=selectedCard?`${selectedCard.issuer_bank} · ${selectedCard.card_name}`:selectedPlatform?(language==='ar'?selectedPlatform.name_ar:selectedPlatform.name):selectedAccount?.account_name
+
+  useEffect(()=>{
+    if(!imported.draft||!isCashback||destinationCode)return
+    const text=`${imported.draft.description} ${imported.draft.source_text}`
+    const last4=text.match(/\*{2,}\s*(\d{4})(?!\d)/)?.[1]
+    if(!last4)return
+    const card=destinationCards.find(item=>item.last4===last4)
+    if(card)setDestinationCode(`card:${card.id}`)
+  },[destinationCards,destinationCode,imported.draft,isCashback])
   const rentalProperties=properties.filter(item=>!item.income_type||propertyIncomeTabs[item.income_type]===incomeSource)
   const incomePositions=(portfolio.data?.positions??[]).filter(item=>selectedType.value==='FUND_DISTRIBUTION'?['ETF','REIT'].includes(item.security_type):!['ETF','REIT'].includes(item.security_type))
   const linkedSources:Record<string,string[]>={

@@ -7,6 +7,7 @@ ACTIVITY_LABELS = (FRONTEND / "utils" / "activityLabels.ts").read_text(encoding=
 RECENT_ACTIVITY = (FRONTEND / "components" / "dashboard" / "RecentActivity.tsx").read_text(encoding="utf-8")
 ACTIVITY_PAGE = (FRONTEND / "pages" / "RecentActivityPage.tsx").read_text(encoding="utf-8")
 LANGUAGE_CONTEXT = (FRONTEND / "context" / "LanguageContext.tsx").read_text(encoding="utf-8")
+INCOME_OPERATION = (FRONTEND / "operations" / "IncomeOperation.tsx").read_text(encoding="utf-8")
 
 
 SYSTEM_ACTIVITY_COPY = {
@@ -108,6 +109,13 @@ def test_credit_card_cash_advance_is_a_neutral_transfer_not_income():
     assert reference in RECENT_ACTIVITY
     assert "cardToCard||cardCashAdvance?'Transfer'" in ACTIVITY_PAGE
     assert "'Credit Card Cash Transfer'" in ACTIVITY_LABELS
+
+
+def test_imported_card_cashback_selects_cashback_and_its_destination_card():
+    assert "cashback|cash back|استرجاع نقدي|استرداد نقدي" in INCOME_OPERATION
+    assert "text.match(/\\*{2,}\\s*(\\d{4})(?!\\d)/)" in INCOME_OPERATION
+    assert "destinationCards.find(item=>item.last4===last4)" in INCOME_OPERATION
+    assert "setDestinationCode(`card:${card.id}`)" in INCOME_OPERATION
 
 
 def test_deposit_returns_switch_from_accrued_to_income_after_closure():
