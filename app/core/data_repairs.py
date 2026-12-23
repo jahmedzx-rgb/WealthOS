@@ -17,6 +17,7 @@ from app.investing.models.portfolio import Portfolio
 from app.investing.models.security import Security
 from app.investing.application.buy_stock_service import BuyStockService
 from app.investing.application.sell_stock_service import SellStockService
+from app.investing.services.saudi_security_catalog import SAUDI_SECURITY_CATALOG
 from app.accounting.application.add_cash_service import AddCashService
 from app.accounting.schemas.add_cash import AddCashRequest
 from app.accounting.schemas.journal import JournalLineInput
@@ -588,8 +589,23 @@ def post_snb_capital_november_statement(db: Session) -> bool:
         item.symbol: item
         for item in db.query(Security).filter(Security.symbol.in_(symbols)).all()
     }
-    if set(securities) != symbols:
+    catalog = {item.symbol: item for item in SAUDI_SECURITY_CATALOG if item.symbol in symbols}
+    if set(catalog) != symbols:
         return False
+    for symbol in symbols - set(securities):
+        item = catalog[symbol]
+        security = Security(
+            symbol=item.symbol,
+            market_symbol=item.market_symbol,
+            name=item.name_en or item.name,
+            security_type=item.security_type,
+            exchange="SAUDI_EXCHANGE",
+            currency_code="SAR",
+            is_active=True,
+        )
+        db.add(security)
+        db.flush()
+        securities[symbol] = security
 
     # Refuse to post if any pending row no longer matches the reconciled cash
     # effect or its original SNB Capital evidence. Confirmed rows are safe skips.
