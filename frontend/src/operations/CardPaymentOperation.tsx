@@ -12,6 +12,12 @@ import { useLanguage } from '../context/LanguageContext'
 import { bankIdentityKey } from '../components/ui/BankIdentity'
 
 const paymentBankLabel=(bank:{bank_name:string;account_identifier:string})=>{const last4=bank.account_identifier.replace(/\D/g,'').slice(-4);return `${bank.bank_name}${last4?` · ••••${last4}`:''}`}
+const suffix=(value:string)=>value.replace(/\D/g,'').slice(-4)
+const importedPaymentParties=(description:string)=>{
+  const targetCard=description.match(/(?:إلى|الى|to)\s+(?:بطاقة|card)[^0-9]{0,12}[*x•]+\s*(\d{4})/iu)?.[1]??null
+  const sourceAccount=description.match(/(?:من|from)\s+(?:حساب|account)[^0-9]{0,12}[*x•]+\s*(\d{4})/iu)?.[1]??null
+  return{targetCard,sourceAccount}
+}
 
 export default function CardPaymentOperation() {
   const imported=useImportedOperationDraft()
@@ -33,13 +39,22 @@ export default function CardPaymentOperation() {
   const cards=financial.data?.credit_cards??[]
   const banks=financial.data?.bank_accounts??[]
   const groupedBanks=[...banks].sort((a,b)=>bankIdentityKey(a.bank_name).localeCompare(bankIdentityKey(b.bank_name))||a.id-b.id)
-  const matchedImportedCard=imported.draft?.card_last4?cards.find(card=>card.last4===imported.draft?.card_last4):undefined
+  const importedParties=importedPaymentParties(`${imported.draft?.description??''} ${imported.draft?.source_text??''}`)
+  const importedTargetCard=importedParties.targetCard??imported.draft?.card_last4??null
+  const matchedImportedCard=importedTargetCard?cards.find(card=>suffix(card.last4)===suffix(importedTargetCard)):undefined
   const effectiveCardId=cardId||String(matchedImportedCard?.id??'')
   const selectedCard=cards.find(card=>String(card.id)===effectiveCardId)
   const sourceCards=cards.filter(card=>String(card.id)!==effectiveCardId)
   const selectedSourceCard=cards.find(card=>String(card.id)===sourceCardId)
   const currentBalance=selectedCard?.current_balance??0
-  useEffect(()=>{setAmount('');setMessage('')},[effectiveCardId])
+  useEffect(()=>{if(!imported.draft)setAmount('');setMessage('')},[effectiveCardId,imported.draft])
+  useEffect(()=>{
+    if(!imported.draft||!importedParties.sourceAccount||bankId)return
+    const matchedBank=banks.find(bank=>suffix(bank.account_identifier)===importedParties.sourceAccount)
+    if(!matchedBank)return
+    setPaymentSource('BANK')
+    setBankId(String(matchedBank.id))
+  },[bankId,banks,imported.draft,importedParties.sourceAccount])
   async function submit(event:FormEvent<HTMLFormElement>){event.preventDefault();if(postingRef.current)return;postingRef.current=true;setPosting(true);setMessage('');const now=new Date();const localTime=`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;const transactionDate=new Date(`${date}T${localTime}`).toISOString();try{const result=await recordCardPayment({credit_card_id:Number(effectiveCardId),bank_account_id:paymentSource==='BANK'?Number(bankId):null,payment_credit_card_id:paymentSource==='CARD'?Number(sourceCardId):null,credit_card_account_code:2110,payment_account_code:paymentSource==='BANK'?1120:2110,amount:Number(amount),transaction_date:transactionDate,description});setAmount('');setMessage(t('Credit Card Payment Posted Successfully.'));await Promise.allSettled([imported.confirm(postingReference(result,'credit-card-payment'),'CREDIT_CARD',Number(effectiveCardId)),financial.refresh()])}catch(reason){setMessage(t(reason instanceof Error?reason.message:'Unable to post the card payment.'))}finally{postingRef.current=false;setPosting(false)}}
   return <OperationForm className="card-payment-operation" title="Credit Card Payment" onSubmit={submit}>
     <section className="card-payment__statement">
