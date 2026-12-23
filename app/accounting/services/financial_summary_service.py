@@ -101,13 +101,20 @@ class FinancialSummaryService:
 
     @staticmethod
     def _portfolio_activity_currency(reference: str, currencies: dict[int, str]) -> str | None:
-        if not reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:", "portfolio:")):
+        if not reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:", "portfolio:", "in-kind-reward:")):
             return None
         try:
             portfolio_id = int(reference.split(":", 2)[1])
         except (IndexError, ValueError):
             return None
         return currencies.get(portfolio_id)
+
+    @staticmethod
+    def _in_kind_reward_source(reference: str) -> tuple[Decimal, str] | None:
+        if not reference.startswith("in-kind-reward:"):
+            return None
+        match = re.search(r":source-([A-Z]{3})-([0-9]+(?:\.[0-9]+)?)$", reference)
+        return (Decimal(match.group(2)), match.group(1)) if match else None
 
     def _portfolio_currencies(self) -> dict[int, str]:
         inspector = inspect(self.db.get_bind())
@@ -117,6 +124,9 @@ class FinancialSummaryService:
 
     def _activity_currency(self, reference: str, description: str, portfolio_currencies: dict[int, str],
                            distribution_metadata: dict[int, tuple[int, str]], security_currencies: dict[str, str]) -> str | None:
+        reward_source = self._in_kind_reward_source(reference)
+        if reward_source:
+            return reward_source[1]
         portfolio_currency = self._portfolio_activity_currency(reference, portfolio_currencies)
         if portfolio_currency:
             return portfolio_currency
@@ -191,6 +201,9 @@ class FinancialSummaryService:
             income_change = income_changes.get(entry.id, Decimal("0.00"))
             expense_change = expense_changes.get(entry.id, Decimal("0.00"))
             display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("credit-card-sadad:", "historical-portfolio-movement:")) else asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
+            reward_source = self._in_kind_reward_source(reference)
+            if reward_source:
+                display_amount = reward_source[0]
             account_detail = None
             if reference.startswith(("credit-card-expense:", "credit-card-cashback:")):
                 try:
@@ -426,6 +439,9 @@ class FinancialSummaryService:
             income_change = entry_income_changes.get(entry.id, Decimal("0.00"))
             expense_change = entry_expense_changes.get(entry.id, Decimal("0.00"))
             display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("credit-card-sadad:", "historical-portfolio-movement:")) else entry_asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
+            reward_source = self._in_kind_reward_source(reference)
+            if reward_source:
+                display_amount = reward_source[0]
             account_detail = None
             if reference.startswith(("credit-card-expense:", "credit-card-cashback:")):
                 try:

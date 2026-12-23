@@ -88,6 +88,7 @@ class InKindRewardItem(BaseModel):
     security_id: int = Field(gt=0)
     quantity: Decimal = Field(gt=0)
     unit_cost: Decimal = Field(gt=0)
+    allocated_cost: Decimal | None = Field(default=None, gt=0)
 
 
 class InKindRewardRequest(BaseModel):
@@ -95,6 +96,8 @@ class InKindRewardRequest(BaseModel):
     transaction_date: datetime
     source_key: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
     description: str = Field(min_length=3, max_length=255)
+    source_amount: Decimal | None = Field(default=None, gt=0)
+    source_currency_code: str | None = Field(default=None, min_length=3, max_length=3)
 
 
 def _consolidated_summary(db: Session, user_id: int):
@@ -290,6 +293,13 @@ def record_in_kind_reward(
     """Record securities awarded without moving brokerage cash."""
     portfolio = PortfolioService(db).get(portfolio_id, user.id)
     reference = f"in-kind-reward:{portfolio.id}:{request.source_key}"
+    if (request.source_amount is None) != (request.source_currency_code is None):
+        raise HTTPException(status_code=422, detail="Provide both the original reward amount and its currency.")
+    if request.source_amount is not None and request.source_currency_code is not None:
+        source_currency = request.source_currency_code.upper()
+        if db.query(Currency.id).filter(Currency.code == source_currency).first() is None:
+            raise HTTPException(status_code=422, detail="The original reward currency is not supported.")
+        reference = f"{reference}:source-{source_currency}-{request.source_amount}"
     if db.query(JournalEntry.id).filter(
         JournalEntry.user_id == user.id,
         JournalEntry.related_reference == reference,
@@ -321,7 +331,11 @@ def record_in_kind_reward(
         ).with_for_update().first()
         old_quantity = Decimal("0") if position is None else position.quantity
         old_cost = Decimal("0") if position is None else position.quantity * position.average_cost
-        item_cost = item.quantity * item.unit_cost
+        # The broker's displayed market quote is not necessarily the amount
+        # allocated to a fractional in-kind reward.  Keep the quote for market
+        # valuation, while using the explicit allocation for cost basis and
+        # recognized income when the source statement provides it.
+        item_cost = item.allocated_cost if item.allocated_cost is not None else item.quantity * item.unit_cost
         if position is None:
             position = Position(portfolio_id=portfolio.id, security_id=security.id)
             db.add(position)
@@ -338,6 +352,7 @@ def record_in_kind_reward(
             "quantity_awarded": item.quantity,
             "position_quantity": position.quantity,
             "unit_cost": item.unit_cost,
+            "allocated_cost": item_cost,
         })
 
     income_account = AccountResolver(db).get_other_income_account()

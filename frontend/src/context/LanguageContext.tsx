@@ -1909,6 +1909,19 @@ const arabic: Record<string, string> = {
   'Income Statement':'قائمة الدخل',
   'Income and expenses recognized from posted entries':'الدخل والمصروفات المعترف بها من القيود المُرحّلة',
   'No posted income or expenses':'لا يوجد دخل أو مصروفات مُرحّلة',
+  'In-kind Investment Reward':'مكافأة استثمارية عينية',
+  'Rewarded Securities':'الأوراق المالية الممنوحة',
+  'Quantity and acquisition price are taken from the broker statement.':'تُؤخذ الكمية وسعر السوق من كشف الوسيط.',
+  'Reward value':'قيمة المكافأة',
+  'No cash movement':'لا توجد حركة نقدية',
+  'Rewarded securities':'الأوراق المالية الممنوحة',
+  'Reward date':'تاريخ المكافأة',
+  'Market price':'سعر السوق',
+  'Allocated reward value':'القيمة المخصصة من المكافأة',
+  'This reward increases investment holdings and income without reducing brokerage cash.':'تزيد هذه المكافأة الأصول الاستثمارية والدخل دون تخفيض نقد الوساطة.',
+  'In-kind investment reward recorded successfully.':'تم تسجيل المكافأة الاستثمارية العينية بنجاح.',
+  'Unable to record the investment reward.':'تعذر تسجيل المكافأة الاستثمارية.',
+  'Record Investment Reward':'تسجيل المكافأة الاستثمارية',
 }
 
 type LanguageContextValue = { language: Language; direction: 'ltr'|'rtl'; setLanguage:(language:Language)=>void; toggleLanguage:()=>void; t:(text:string)=>string }
