@@ -37,11 +37,15 @@ _configure_utf8_console()
 async def lifespan(_app: FastAPI):
     from app.investing.services.distribution_sync_scheduler import distribution_sync_loop
     from app.investing.services.month_end_snapshot_scheduler import month_end_snapshot_loop
-    from app.core.data_repairs import repair_duplicate_snb_capital_transfer
+    from app.core.data_repairs import (
+        reclassify_snb_capital_funding_as_wadaie_income,
+        repair_duplicate_snb_capital_transfer,
+    )
 
     if settings.WEB_MODE:
         with SessionLocal() as db:
             repair_duplicate_snb_capital_transfer(db)
+            reclassify_snb_capital_funding_as_wadaie_income(db)
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),

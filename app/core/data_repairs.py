@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.accounting.models.account import Account
 from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
 from app.accounting.models.journal_line import JournalLine
@@ -18,6 +19,9 @@ _SNB_CAPITAL_TRANSFER_DESCRIPTION = (
     "المتاح هو 101.37 ر.س رمز العملية 20261105003252"
 )
 _TRANSFER_AMOUNT = Decimal("100.00")
+_WADAIE_INCOME_DESCRIPTION = (
+    "Wadaie deposit income · AlAhli Tadawul · Saudi Stocks · SAR 100.00"
+)
 
 
 def _last_four(value: str | None) -> str:
@@ -114,5 +118,76 @@ def repair_duplicate_snb_capital_transfer(db: Session) -> bool:
         JournalLine.journal_entry_id == duplicate.id
     ).delete(synchronize_session=False)
     db.delete(duplicate)
+    db.commit()
+    return True
+
+
+def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
+    """Correct imported operation 2580 from an internal transfer to deposit income.
+
+    The brokerage cash already received SAR 100. Only the erroneous debit from the
+    SNB current account is reversed; the brokerage balance is deliberately left
+    unchanged. Exact references, text, accounts, and amounts make this a one-time
+    guarded repair.
+    """
+    operation = db.get(ImportedOperation, 2580)
+    if operation is None or operation.posting_reference is None:
+        return False
+
+    entry = (
+        db.query(JournalEntry)
+        .filter(
+            JournalEntry.user_id == operation.batch.user_id,
+            JournalEntry.related_reference == "account-transfer:imported:2580",
+            JournalEntry.description == _SNB_CAPITAL_TRANSFER_DESCRIPTION,
+        )
+        .one_or_none()
+    )
+    if entry is None or operation.posting_reference != f"transfer:{entry.id}":
+        return False
+
+    lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).all()
+    bank_line = next(
+        (
+            line for line in lines
+            if line.account.code == 1120
+            and Decimal(line.debit) == 0
+            and Decimal(line.credit) == _TRANSFER_AMOUNT
+        ),
+        None,
+    )
+    brokerage_line = next(
+        (
+            line for line in lines
+            if line.account.code == 1130
+            and Decimal(line.debit) == _TRANSFER_AMOUNT
+            and Decimal(line.credit) == 0
+        ),
+        None,
+    )
+    if len(lines) != 2 or bank_line is None or brokerage_line is None:
+        return False
+
+    bank_candidates = [
+        account
+        for account in db.query(BankAccount).filter(
+            BankAccount.user_id == entry.user_id,
+            BankAccount.bank_name.ilike("%SNB%"),
+        ).all()
+        if _last_four(account.account_identifier_normalized or account.account_identifier) == "2305"
+    ]
+    income_account = db.query(Account).filter(Account.code == 4400).one_or_none()
+    if len(bank_candidates) != 1 or income_account is None:
+        return False
+
+    bank_candidates[0].current_balance = (
+        Decimal(bank_candidates[0].current_balance) + _TRANSFER_AMOUNT
+    )
+    bank_line.account_id = income_account.id
+    entry.description = _WADAIE_INCOME_DESCRIPTION
+    entry.related_reference = "deposit-income:imported:2580"
+    operation.operation_type = "Income"
+    operation.description = _WADAIE_INCOME_DESCRIPTION
+    operation.posting_reference = f"income:{entry.id}"
     db.commit()
     return True

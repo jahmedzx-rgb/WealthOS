@@ -10,6 +10,8 @@ from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescri
 from app.accounting.models.journal_line import JournalLine
 from app.core.data_repairs import (
     _SNB_CAPITAL_TRANSFER_DESCRIPTION,
+    _WADAIE_INCOME_DESCRIPTION,
+    reclassify_snb_capital_funding_as_wadaie_income,
     repair_duplicate_snb_capital_transfer,
 )
 from app.core.models.currency import Currency
@@ -41,9 +43,11 @@ def test_known_snb_capital_double_post_is_repaired_once():
     db.add(PortfolioObjective(id=1, code="GROWTH", name="Growth", description="Growth", is_active=True))
     bank_ledger = Account(code=1120, name="Bank Accounts", account_type="ASSET", normal_balance="DEBIT")
     broker_ledger = Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT")
+    interest_income = Account(code=4400, name="Interest Income", account_type="REVENUE", normal_balance="CREDIT")
     db.add_all([
         bank_ledger,
         broker_ledger,
+        interest_income,
         BankAccount(id=1, user_id=1, bank_name="SNB", account_type="CURRENT", account_name="Current account",
                     account_identifier="2305", current_balance=Decimal("39.00"), currency_code="SAR"),
         Portfolio(id=1, code="PORT-AHLI", name="Saudi Stocks", entity_id=1, broker_id=1,
@@ -79,3 +83,20 @@ def test_known_snb_capital_double_post_is_repaired_once():
     assert db.get(BankAccount, 1).current_balance == Decimal("139.00")
     assert db.get(Portfolio, 1).cash_balance == Decimal("271.67")
     assert db.get(ImportedOperation, 2580).posting_reference == "transfer:1"
+
+    assert reclassify_snb_capital_funding_as_wadaie_income(db) is True
+    assert reclassify_snb_capital_funding_as_wadaie_income(db) is False
+
+    entry = db.get(JournalEntry, 1)
+    operation = db.get(ImportedOperation, 2580)
+    assert entry.description == _WADAIE_INCOME_DESCRIPTION
+    assert entry.related_reference == "deposit-income:imported:2580"
+    assert db.get(BankAccount, 1).current_balance == Decimal("239.00")
+    assert db.get(Portfolio, 1).cash_balance == Decimal("271.67")
+    assert operation.operation_type == "Income"
+    assert operation.posting_reference == "income:1"
+    lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == 1).all()
+    assert {(line.account.code, line.debit, line.credit) for line in lines} == {
+        (1130, Decimal("100.00"), Decimal("0.00")),
+        (4400, Decimal("0.00"), Decimal("100.00")),
+    }
