@@ -52,6 +52,15 @@ def test_arabic_bank_message_is_parsed_without_otp_content():
     assert parse_financial_message("SNB", "رمز التحقق 1234 لا تشاركه", datetime.now(UTC)) is None
 
 
+def test_bsf_arabic_credit_card_payment_wording_is_classified():
+    body = "تسديد بطاقة ائتمانية بـ 2600.00 SAR بطاقة ائتمانية 4881* رقم حساب 0202* رصيد 3039.50 في04-11-26 17:38"
+    parsed = parse_financial_message("BSF", body, datetime(2026, 11, 4, 17, 38, tzinfo=UTC))
+    assert parsed is not None
+    assert parsed.operation_type == "Card payment"
+    assert parsed.amount == Decimal("2600.00")
+    assert parsed.card_last4 == "4881"
+
+
 def test_review_evidence_preserves_the_exact_phone_message_text():
     body = "حوالة صادرة داخلية بـ SAR 44 لـ*0005 سليمان سليمان 12:34 14/12/26"
     parsed = parse_financial_message("SNB-AlAhli", body, datetime(2026, 12, 14, 9, 34, tzinfo=UTC))

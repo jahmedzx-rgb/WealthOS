@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend" / "src"
 ROUTER = (FRONTEND / "AppRouter.tsx").read_text(encoding="utf-8")
 SIDEBAR = (FRONTEND / "components" / "layout" / "Sidebar.tsx").read_text(encoding="utf-8")
+OPERATIONS_CATALOG = (FRONTEND / "pages" / "OperationsCatalogPage.tsx").read_text(encoding="utf-8")
 
 
 def _route_patterns() -> list[str]:
@@ -51,3 +52,7 @@ def test_sidebar_submenu_labels_use_the_translation_function():
     for label in untranslated:
         assert f">{label}<" not in SIDEBAR
         assert f"{{t('{label}')}}" in SIDEBAR
+
+
+def test_operations_catalog_preserves_imported_operation_state():
+    assert "navigate(operation.route,{state:location.state})" in OPERATIONS_CATALOG

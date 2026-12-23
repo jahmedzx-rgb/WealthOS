@@ -95,7 +95,7 @@ def classify(value: str) -> str:
         return "Income"
     if re.search(r"term deposit|fixed deposit|وديعة|مرابحة", text):
         return "Deposit"
-    if re.search(r"credit card.{0,20}(?:payment|bill|settlement)|سداد.{0,40}بطاقة|بطاقة.{0,40}سداد", text):
+    if re.search(r"credit card.{0,20}(?:payment|bill|settlement)|(?:سداد|تسديد).{0,40}بطاقة|بطاقة.{0,40}(?:سداد|تسديد)", text):
         return "Card payment"
     # Managed-portfolio confirmations move value from the funding account into
     # an investment asset.  They are not consumption expenses.  The funding
@@ -253,7 +253,14 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     if operation_type == "Unclassified" and amount is None:
         return None
     currency = currency_from(clean_body)
-    card_match = LAST4_PATTERN.search(clean_body)
+    # Prefer an explicitly masked card number.  Some Arabic payment messages
+    # put the transaction amount immediately after the word "بطاقة", which
+    # must not be mistaken for the card's last four digits.
+    card_match = re.search(
+        r"(?:visa|mastercard|mada|card|بطاقة|مدى)[^\n]{0,70}?(\d{4})\s*\*+",
+        clean_body,
+        re.I,
+    ) or LAST4_PATTERN.search(clean_body)
     card_last4 = card_match.group(1) if card_match else None
     signals = sum((amount is not None, operation_type != "Unclassified", currency is not None, card_last4 is not None))
     local_time = received_at.astimezone()
