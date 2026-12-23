@@ -22,8 +22,8 @@ const transferSuffixes=(value:string)=>{
   // In that layout the first suffix is the destination and the suffix after
   // من/from is the source account.
   const implicitInboundDestination=/(?:حوالة|تحويل|transfer).{0,50}(?:واردة|وارد|incoming)/i.test(text)
-    ?text.match(/(?:SAR|\bSR\b|ر\.?س|ريال)\s*\d[\d,.]*\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
-      ??text.match(/\d[\d,.]*\s*(?:SAR|\bSR\b|ر\.?س|ريال)\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
+    ?text.match(/(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال)\s*\d[\d,.]*\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
+      ??text.match(/\d[\d,.]*\s*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال)\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
       ??null
     :null
   const destination=explicitDestination??implicitInboundDestination

@@ -175,7 +175,7 @@ def test_financial_parser_is_sender_agnostic_for_approved_institutions():
 def test_alrajhi_incoming_transfer_reads_sr_amount_and_currency():
     parsed = parse_financial_message(
         "AlRajhiBank",
-        "حوالة داخلية واردة، SR 44 1168 من7304 أحمد الغامدي",
+        "حوالة داخلية واردة بـSR 44 لـ1168 من7304;أحمد الغامدي",
         datetime(2026, 11, 3, 14, 30, tzinfo=UTC),
     )
 
@@ -184,6 +184,19 @@ def test_alrajhi_incoming_transfer_reads_sr_amount_and_currency():
     assert parsed.amount == Decimal("44")
     assert parsed.currency == "SAR"
     assert _owner_aware_operation_type(parsed.operation_type, parsed.description, {"1168", "7304"}) == "Transfer"
+
+
+def test_alrajhi_outgoing_transfer_prefers_transfer_amount_over_fee():
+    parsed = parse_financial_message(
+        "AlRajhiBank",
+        "حوالة محلية صادرة بـSR 1164.42 من1168 لـ0202;Ahmed AlGhamdi رسوم:SR 0.58",
+        datetime(2026, 12, 22, 10, 38, tzinfo=UTC),
+    )
+
+    assert parsed is not None
+    assert parsed.operation_type == "Transfer"
+    assert parsed.amount == Decimal("1164.42")
+    assert parsed.currency == "SAR"
 
 
 def test_transfer_classification_uses_owned_source_and_destination_accounts():
