@@ -52,8 +52,9 @@ export function matchImportedPaymentSource(
   if (namedWallet) return String(namedWallet.id)
 
   const debitOrAccountHint = /\b(?:mada|debit)\b|مدى|خصم مباشر|(?:bank\s+)?account\s*[*x•]|حساب\s*[*x•]/iu.test(text)
-  const creditCardHint = /credit\s*card|بطاقة\s*(?:ائتمان|ائتمانية)|(?:card|بطاقة)\s*(?:ending|تنتهي)|\bvisa\b|\bmastercard\b/iu.test(text)
-  const cardSuffix = lastFour(draft.card_last4)
+  const creditCardHint = /credit\s*card|بطاقة\s*(?:ا[ئء]?تمان(?:ية)?|إئتمانية)|(?:card|بطاقة)\s*(?:ending|تنتهي)|ا[ئء]?تمانية|إئتمانية|\bvisa\b|\bmastercard\b/iu.test(text)
+  const maskedSuffix = text.match(/[*x•]{2,}\s*(\d{4})(?!\d)/u)?.[1] ?? null
+  const cardSuffix = lastFour(draft.card_last4) ?? (creditCardHint ? maskedSuffix : null)
   const accountSuffixMatch = text.match(/(?:bank\s+)?account\s*[*x•\s-]*(\d{4})|حساب\s*[*x•\s-]*(\d{4})/iu)
   const explicitAccountSuffix = accountSuffixMatch?.[1] ?? accountSuffixMatch?.[2] ?? null
   const cashSuffix = explicitAccountSuffix ?? (debitOrAccountHint ? cardSuffix : null)
@@ -94,7 +95,7 @@ export function suggestExpenseCategory(text: string) {
     ['RIDE_HAILING', /\b(?:uber(?!\s*[* ]?eats)|careem|taxi|ride\s*hailing)\b|(?:أوبر(?!\s*إيتس)|كريم|سيارة\s*أجرة)/u],
     ['GROCERIES', /\b(?:panda|danube|carrefour|tamimi|lulu|othaim|grocery|supermarket)\b|(?:بنده|الدانوب|كارفور|التميمي|لولو|العثيم|بقالة|سوبرماركت)/u],
     ['DINING', /\b(?:uber\s*[* ]?eats|hungerstation|jahez|toyou|talabat|restaurant|cafe|coffee|starbucks|mcdonald.?s|kfc|pizza)\b|(?:هنقرستيشن|جاهز|طلبات|مطعم|مطاعم|كافيه|كوفي|قهوة)/u],
-    ['FUEL', /\b(?:fuel|petrol|gas\s+station|aramex|aldrees|al\s+drees)\b|(?:وقود|بنزين|محطة\s*وقود|الدريس)/u],
+    ['FUEL', /\b(?:fuel|petrol|gas\s+station|aramex|aldrees|al\s+drees|sahel\s+sta)\b|(?:وقود|بنزين|محطة\s*وقود|الدريس)/u],
     ['PHARMACY', /\b(?:pharmacy|nahdi|aldawaa|al\s+dawaa)\b|(?:صيدلية|النهدي|الدواء)/u],
     ['MEDICAL', /\b(?:hospital|clinic|medical|doctor|dentist)\b|(?:مستشفى|عيادة|طبي|طبيب|أسنان)/u],
     ['PARKING', /\b(?:parking|mauqif|mawgif)\b|(?:مواقف|موقف|رسوم\s*مواقف)/u],
