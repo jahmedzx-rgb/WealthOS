@@ -24,7 +24,7 @@ OTP_PATTERN = re.compile(
     r")",
     re.I,
 )
-FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
+FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|بيع|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|عمولة|راتب|توزيع|استلام", re.I)
 INFORMATIONAL_PATTERN = re.compile(
     r"(?:تم\s+استخدام|استخدامك?|استهلاك).{0,35}(?:%|بالمئة|بالمائة).{0,45}(?:الحد\s+الائتماني|حد\s+البطاقة)|"
     r"(?:you(?:'ve| have)?\s+used|usage).{0,35}(?:%|percent).{0,45}(?:credit\s+limit|card\s+limit)",
@@ -32,6 +32,11 @@ INFORMATIONAL_PATTERN = re.compile(
 )
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)", re.I)
+BROKER_EXECUTED_AMOUNT_PATTERN = re.compile(
+    r"(?:صافي\s+)?المبلغ\s+المنفذ\s*[:：]?\s*"
+    r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:ر\.?س|ريال|SAR)",
+    re.I,
+)
 TRANSFER_CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:transfer|حوالة|تحويل).{0,80}?"
     r"(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*"
@@ -123,7 +128,7 @@ def classify(value: str) -> str:
         return "Income"
     if re.search(r"transfer|تحويل|حوالة|حواله", text):
         return "Transfer"
-    if re.search(r"trade|shares?|stocks?|broker|\b(?:buy|sell) order\b|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
+    if re.search(r"trade|shares?|stocks?|broker|\b(?:buy|sell) order\b|أمر\s+(?:شراء|بيع)|شراء (?:أسهم|سهم|وحدات)|بيع (?:أسهم|سهم|وحدات)|تداول|أسهم", text):
         return "Trade"
     if re.search(r"dividend|profit distributions?|distribution profits?|salary|income|deposit interest|rent|توزيع|راتب|دخل|فائدة|ايجار|إيجار|إيداع|ايداع", text):
         return "Income"
@@ -149,7 +154,8 @@ def amount_from(value: str) -> Decimal | None:
     # Prefer that first transaction-attached currency amount before looking at
     # fees, statement totals, or available balances later in the SMS.
     primary = (
-        TRANSFER_CURRENCY_AMOUNT_PATTERN.search(value)
+        BROKER_EXECUTED_AMOUNT_PATTERN.search(value)
+        or TRANSFER_CURRENCY_AMOUNT_PATTERN.search(value)
         or TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value)
         or TRANSACTION_AMOUNT_CURRENCY_PATTERN.search(value)
         or TRANSACTION_AMOUNT_PATTERN.search(value)
@@ -255,9 +261,11 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
         return None
     operation_type = classify(clean_body)
     amount = detected_amount
-    if operation_type == "Trade":
-        quantity_match = re.search(r"(?:quantity|qty|كمية|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
-        price_match = re.search(r"(?:price(?:\s+of)?|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
+    # Saudi broker notifications already provide the exact net/gross executed
+    # cash after commission and VAT. Prefer it over quantity x price.
+    if operation_type == "Trade" and BROKER_EXECUTED_AMOUNT_PATTERN.search(clean_body) is None:
+        quantity_match = re.search(r"(?:quantity|qty|(?:ال)?كمية(?:\s+المنفذة)?|عدد)\s*[:=]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
+        price_match = re.search(r"(?:price(?:\s+of)?|سعر(?:\s+التنفيذ)?)\s*[:=@]?\s*(\d+(?:\.\d+)?)", clean_body, re.I)
         if quantity_match and price_match:
             quantity = Decimal(quantity_match.group(1))
             price = Decimal(price_match.group(1))

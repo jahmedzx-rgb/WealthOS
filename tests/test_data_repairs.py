@@ -11,6 +11,7 @@ from app.accounting.models.journal_line import JournalLine
 from app.core.data_repairs import (
     _SNB_CAPITAL_TRANSFER_DESCRIPTION,
     _WADAIE_INCOME_DESCRIPTION,
+    backfill_snb_capital_november_sale_sms,
     match_snb_capital_november_statement,
     reclassify_snb_capital_funding_as_wadaie_income,
     reclassify_wadaie_bank_receipts_as_income,
@@ -198,3 +199,28 @@ def test_snb_capital_november_statement_matches_pending_sms_once():
         assert operation.amount == new_amount
         assert operation.currency == "SAR"
         assert operation.classification_key
+
+
+def test_missing_snb_capital_sale_sms_are_backfilled_once():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, ImportBatch.__table__, ImportedOperation.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="sales@example.com", full_name="Sales Owner"))
+    db.add(ImportBatch(id=1, user_id=1, filename="sms.xml", file_size=1, file_type="application/xml"))
+    db.add(ImportedOperation(
+        id=2569, batch_id=1, operation_type="Trade",
+        description="SNB-Capital · 122611110001478", amount=Decimal("5.37"),
+        currency="SAR", confidence=58, source_text="SNB-Capital 122611110001478",
+        status="PENDING",
+    ))
+    db.commit()
+
+    assert backfill_snb_capital_november_sale_sms(db) is True
+    assert backfill_snb_capital_november_sale_sms(db) is False
+    sales = db.query(ImportedOperation).filter(ImportedOperation.description.contains("012611110001106")).order_by(ImportedOperation.amount).all()
+    assert [(item.operation_type, item.amount, item.status) for item in sales] == [
+        ("Trade", Decimal("25.49"), "PENDING"),
+        ("Trade", Decimal("76.44"), "PENDING"),
+    ]

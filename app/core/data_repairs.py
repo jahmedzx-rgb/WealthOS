@@ -8,8 +8,8 @@ from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
 from app.accounting.models.journal_line import JournalLine
 from app.core.models.entity import Entity
-from app.document_imports.models import ImportedOperation
-from app.document_imports.classification_feedback import operation_feedback_key
+from app.document_imports.models import ImportBatch, ImportedOperation
+from app.document_imports.classification_feedback import classification_feedback_key, operation_feedback_key
 from app.investing.models.broker import Broker
 from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
@@ -49,6 +49,23 @@ _SNB_CAPITAL_NOVEMBER_STATEMENT_MATCHES = {
     2581: ("Trade", Decimal("93.64"), "102611050002669"),
     2582: ("Trade", Decimal("6.75"), "102611050002684"),
 }
+
+_SNB_CAPITAL_NOVEMBER_SALE_SMS = (
+    (
+        Decimal("25.49"),
+        "تم تنفيذ أمر بيع رقم 012611110001106. تنفيذ جزئي بتاريخ 2026-11-11 10:10:00 "
+        "للرمز 4347 - الشركة بنيان ريت (الكمية المنفذة 3، سعر التنفيذ 8.51 ريال) "
+        "المحفظة 01124848145 العمولة: 0.04 ريال. ضريبة القيمة المضافة 0 ريال، "
+        "صافي المبلغ المنفذ: 25.49 ريال.",
+    ),
+    (
+        Decimal("76.44"),
+        "تم تنفيذ أمر بيع رقم 012611110001106 للرمز 4347 - الشركة بنيان ريت "
+        "(بتاريخ 2026-11-11 10:10:00، الكمية المنفذة 12، سعر التنفيذ 8.510000 ريال) "
+        "المحفظة 01124848145 العمولة: 0.17 ريال. ضريبة القيمة المضافة 0.02 ريال، "
+        "المبلغ المنفذ: 101.93 ريال.",
+    ),
+)
 
 
 def _last_four(value: str | None) -> str:
@@ -380,6 +397,56 @@ def match_snb_capital_november_statement(db: Session) -> bool:
         operation.classification_key = desired_key
         operation.amount = amount
         operation.currency = "SAR"
+        changed = True
+
+    if changed:
+        db.commit()
+    return changed
+
+
+def backfill_snb_capital_november_sale_sms(db: Session) -> bool:
+    """Restore the two Nov-11 SNB Capital sale fills omitted by the old parser.
+
+    Google Messages contains a partial notification and a cumulative completion
+    notification for the same order. The reconciled statement proves their two
+    incremental cash effects are SAR 25.49 and SAR 76.44. The original message
+    text is retained, and the rows remain pending; this function never posts them.
+    """
+    anchor = db.get(ImportedOperation, 2569)
+    if anchor is None or "SNB-Capital" not in f"{anchor.description}\n{anchor.source_text}":
+        return False
+    batch = db.get(ImportBatch, anchor.batch_id)
+    if batch is None:
+        return False
+
+    changed = False
+    for amount, body in _SNB_CAPITAL_NOVEMBER_SALE_SMS:
+        partial = "تنفيذ جزئي" in body
+        query = db.query(ImportedOperation).filter(
+            ImportedOperation.batch_id == batch.id,
+            ImportedOperation.description.contains("012611110001106"),
+        )
+        query = query.filter(
+            ImportedOperation.description.contains("تنفيذ جزئي")
+            if partial
+            else ~ImportedOperation.description.contains("تنفيذ جزئي")
+        )
+        if query.first() is not None:
+            continue
+        description = f"SNB-Capital · {body}"
+        db.add(ImportedOperation(
+            batch_id=batch.id,
+            operation_type="Trade",
+            manual_operation_type="Trade",
+            classification_key=classification_feedback_key("SNB-Capital", body),
+            description=description,
+            amount=amount,
+            currency="SAR",
+            transaction_date="2026-11-11T10:10+03:00",
+            confidence=96,
+            source_text=f"2026-11-11T10:10+03:00 | SNB-Capital | BROKERAGE | {body}",
+            status="PENDING",
+        ))
         changed = True
 
     if changed:
