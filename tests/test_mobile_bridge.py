@@ -25,6 +25,7 @@ from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.models import MobileDevice, MobileMessage
 from app.mobile_bridge.parser import (
     amount_from_evidence,
+    is_informational_message,
     is_sensitive_authentication_message,
     parse_financial_message,
 )
@@ -59,6 +60,12 @@ def test_bsf_arabic_credit_card_payment_wording_is_classified():
     assert parsed.operation_type == "Card payment"
     assert parsed.amount == Decimal("2600.00")
     assert parsed.card_last4 == "4881"
+
+
+def test_credit_limit_usage_notice_is_informational_and_not_imported():
+    body = "تم استخدام 90% من الحد الائتماني بطاقة: 4881*;ائتمانية رصيد: SAR 439.50 في: 26-11-04 18:38"
+    assert is_informational_message(body)
+    assert parse_financial_message("BSF", body, datetime(2026, 11, 4, 18, 39, tzinfo=UTC)) is None
 
 
 def test_review_evidence_preserves_the_exact_phone_message_text():

@@ -25,6 +25,11 @@ OTP_PATTERN = re.compile(
     re.I,
 )
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
+INFORMATIONAL_PATTERN = re.compile(
+    r"(?:تم\s+استخدام|استخدامك?|استهلاك).{0,35}(?:%|بالمئة|بالمائة).{0,45}(?:الحد\s+الائتماني|حد\s+البطاقة)|"
+    r"(?:you(?:'ve| have)?\s+used|usage).{0,35}(?:%|percent).{0,45}(?:credit\s+limit|card\s+limit)",
+    re.I,
+)
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)", re.I)
 TRANSFER_CURRENCY_AMOUNT_PATTERN = re.compile(
@@ -85,6 +90,11 @@ def normalize(value: str) -> str:
 def is_sensitive_authentication_message(value: str) -> bool:
     """Return true for OTP/passcode messages that must never be retained."""
     return bool(OTP_PATTERN.search(normalize(value)))
+
+
+def is_informational_message(value: str) -> bool:
+    """Return true for balance/limit notices that do not move money."""
+    return bool(INFORMATIONAL_PATTERN.search(normalize(value)))
 
 
 def classify(value: str) -> str:
@@ -226,7 +236,11 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     # alias matching are separate metadata and must never rename the evidence.
     raw_sender, raw_body = sender.strip(), body.strip()
     clean_sender, clean_body = normalize(raw_sender), normalize(raw_body)
-    if is_sensitive_authentication_message(clean_body) or not FINANCIAL_PATTERN.search(clean_body):
+    if (
+        is_sensitive_authentication_message(clean_body)
+        or is_informational_message(clean_body)
+        or not FINANCIAL_PATTERN.search(clean_body)
+    ):
         return None
     # Alternative-investment and rental platforms also send marketing,
     # contract, and renewal notices. Keep only messages carrying an actual
