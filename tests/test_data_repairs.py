@@ -11,6 +11,7 @@ from app.accounting.models.journal_line import JournalLine
 from app.core.data_repairs import (
     _SNB_CAPITAL_TRANSFER_DESCRIPTION,
     _WADAIE_INCOME_DESCRIPTION,
+    match_snb_capital_november_statement,
     reclassify_snb_capital_funding_as_wadaie_income,
     reclassify_wadaie_bank_receipts_as_income,
     repair_duplicate_snb_capital_transfer,
@@ -161,3 +162,39 @@ def test_wadaie_bank_receipts_are_reclassified_as_income_once():
         assert operation.posting_reference == f"income:{entry_id}"
         credit_line = next(line for line in db.query(JournalLine).filter(JournalLine.journal_entry_id == entry_id).all() if Decimal(line.credit) > 0)
         assert credit_line.account.name == "Interest Income"
+
+
+def test_snb_capital_november_statement_matches_pending_sms_once():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, ImportBatch.__table__, ImportedOperation.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="statement@example.com", full_name="Statement Owner"))
+    db.add(ImportBatch(id=1, user_id=1, filename="sms.xml", file_size=1, file_type="application/xml"))
+    db.flush()
+    cases = (
+        (2581, "Expense", None, "102611050002669", "Trade", Decimal("93.64")),
+        (2568, "Expense", None, "122611110001297", "Trade", Decimal("33.12")),
+        (2570, "Transfer", Decimal("8.03"), "ALBILAD INVESTMENT", "Income", Decimal("8.03")),
+        (2572, "Income", Decimal("205.15"), "STC DIVIDENDS", "Income", Decimal("205.15")),
+    )
+    for operation_id, old_type, old_amount, token, _new_type, _new_amount in cases:
+        body = f"SNB-Capital · matched notification {token}"
+        db.add(ImportedOperation(
+            id=operation_id, batch_id=1, operation_type=old_type,
+            description=body, amount=old_amount, currency="SAR",
+            transaction_date="2026-11-01", confidence=58,
+            source_text=body, status="PENDING",
+        ))
+    db.commit()
+
+    assert match_snb_capital_november_statement(db) is True
+    assert match_snb_capital_november_statement(db) is False
+    for operation_id, _old_type, _old_amount, _token, new_type, new_amount in cases:
+        operation = db.get(ImportedOperation, operation_id)
+        assert operation.operation_type == new_type
+        assert operation.manual_operation_type == new_type
+        assert operation.amount == new_amount
+        assert operation.currency == "SAR"
+        assert operation.classification_key

@@ -29,6 +29,27 @@ _WADAIE_BANK_INCOME_ENTRIES = {
     407: Decimal("500.00"),
 }
 
+# AlAhli Tadawul November 2026 cash statement matched to the exact phone
+# notifications that are still pending in the review queue.  The statement's
+# running balance reconciles from SAR 1.37 to SAR 1.33, so these are the cash
+# effects (including commission and VAT), not merely the displayed share price.
+_SNB_CAPITAL_NOVEMBER_STATEMENT_MATCHES = {
+    2566: ("Transfer", Decimal("22.10"), "20261111002188"),
+    2567: ("Trade", Decimal("86.07"), "122611110001297"),
+    2568: ("Trade", Decimal("33.12"), "122611110001297"),
+    2569: ("Trade", Decimal("5.37"), "122611110001478"),
+    2570: ("Income", Decimal("8.03"), "ALBILAD INVESTMENT"),
+    2571: ("Trade", Decimal("8.05"), "072611170007436"),
+    2572: ("Income", Decimal("205.15"), "STC DIVIDENDS"),
+    2573: ("Trade", Decimal("180.05"), "022611190000464"),
+    2574: ("Trade", Decimal("20.55"), "022611190000489"),
+    2575: ("Trade", Decimal("2.68"), "022611190000498"),
+    2578: ("Income", Decimal("4.32"), "SEDCO Capital"),
+    2579: ("Trade", Decimal("5.29"), "092611260002561"),
+    2581: ("Trade", Decimal("93.64"), "102611050002669"),
+    2582: ("Trade", Decimal("6.75"), "102611050002684"),
+}
+
 
 def _last_four(value: str | None) -> str:
     digits = re.sub(r"\D", "", value or "")
@@ -319,6 +340,46 @@ def reclassify_wadaie_bank_receipts_as_income(db: Session) -> bool:
             operation.manual_operation_type = "Income"
             operation.classification_key = operation.classification_key or operation_feedback_key(operation)
             operation.posting_reference = f"income:{entry.id}"
+        changed = True
+
+    if changed:
+        db.commit()
+    return changed
+
+
+def match_snb_capital_november_statement(db: Session) -> bool:
+    """Apply the reconciled Nov-2026 AlAhli statement to pending SMS drafts.
+
+    This deliberately does not post anything. It only corrects the queue's
+    type and cash amount, preserving the original SMS as evidence. Exact ids,
+    sender text, reference tokens, pending status, and SAR currency make the
+    repair safe and idempotent. The two sale fills and the SAR 100 funding are
+    not included because they are no longer pending in the queue.
+    """
+    changed = False
+    for operation_id, (operation_type, amount, evidence_token) in (
+        _SNB_CAPITAL_NOVEMBER_STATEMENT_MATCHES.items()
+    ):
+        operation = db.get(ImportedOperation, operation_id)
+        if operation is None or operation.status != "PENDING" or operation.posting_reference:
+            continue
+        evidence = f"{operation.description}\n{operation.source_text}"
+        if "SNB-Capital" not in evidence or evidence_token not in evidence:
+            continue
+        desired_key = operation.classification_key or operation_feedback_key(operation)
+        if (
+            operation.operation_type == operation_type
+            and operation.manual_operation_type == operation_type
+            and Decimal(operation.amount or 0) == amount
+            and operation.currency == "SAR"
+            and operation.classification_key == desired_key
+        ):
+            continue
+        operation.operation_type = operation_type
+        operation.manual_operation_type = operation_type
+        operation.classification_key = desired_key
+        operation.amount = amount
+        operation.currency = "SAR"
         changed = True
 
     if changed:
