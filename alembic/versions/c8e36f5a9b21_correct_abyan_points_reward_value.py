@@ -68,10 +68,14 @@ def upgrade() -> None:
         """), {"total": TARGET_LEDGER_TOTAL, "entry_id": entry["id"]})
         connection.execute(sa.text("""
             UPDATE journal_entries
-            SET related_reference = related_reference || ':source-SAR-25.00'
+            SET related_reference = related_reference || :source_suffix
             WHERE id = :entry_id
-              AND related_reference NOT LIKE '%:source-%'
-        """), {"entry_id": entry["id"]})
+              AND related_reference NOT LIKE :source_pattern
+        """), {
+            "entry_id": entry["id"],
+            "source_suffix": ":source-SAR-25.00",
+            "source_pattern": "%:source-%",
+        })
 
 
 def downgrade() -> None:
@@ -80,9 +84,12 @@ def downgrade() -> None:
     for entry in _reward_entries(connection):
         connection.execute(sa.text("""
             UPDATE journal_entries
-            SET related_reference = regexp_replace(related_reference, ':source-SAR-25\\.00$', '')
+            SET related_reference = regexp_replace(related_reference, :source_suffix_pattern, '')
             WHERE id = :entry_id
-        """), {"entry_id": entry["id"]})
+        """), {
+            "entry_id": entry["id"],
+            "source_suffix_pattern": ":source-SAR-25\\.00$",
+        })
         connection.execute(sa.text("""
             UPDATE journal_lines
             SET debit = CASE WHEN debit > 0 THEN :total ELSE debit END,
