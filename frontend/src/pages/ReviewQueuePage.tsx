@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import PageNavigation from '../components/ui/PageNavigation'
 import { useLanguage } from '../context/LanguageContext'
 import { deleteImportBatch, getPendingReviewPage, reclassifyPendingTransfers, updateImportedOperation, type PendingReviewBatch, type PendingReviewFilters, type PendingReviewItem, type PendingReviewPage } from '../services/importReviewService'
+import { repairSpecificMobileOperations } from '../services/mobileBridgeService'
 import { formatDisplayInteger, formatDisplayNumber } from '../utils/localeFormat'
 import { formatDateTime } from '../utils/dateFormat'
 import { optionPremiumFromTradeText } from '../utils/optionContract'
@@ -51,7 +52,8 @@ export default function ReviewQueuePage(){
   const[deleting,setDeleting]=useState<PendingReviewBatch|null>(null)
   const[deleteBusy,setDeleteBusy]=useState(false)
   const classificationApplied=useRef(false)
-  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{if(!classificationApplied.current){try{await reclassifyPendingTransfers();classificationApplied.current=true}catch{/* Keep the queue usable and retry on the next load. */}}const next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters);setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[filters,t])
+  const repairAttempted=useRef(new Set<number>())
+  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{if(!classificationApplied.current){try{await reclassifyPendingTransfers();classificationApplied.current=true}catch{/* Keep the queue usable and retry on the next load. */}}let next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters);const missingIds=next.items.filter(item=>item.amount===null&&!repairAttempted.current.has(item.id)).map(item=>item.id);if(missingIds.length){missingIds.forEach(id=>repairAttempted.current.add(id));try{const repaired=await repairSpecificMobileOperations(missingIds);if(repaired.refreshed>0)next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters)}catch{/* A repair failure must not block review of the page. */}}setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[filters,t])
   useEffect(()=>{const timer=window.setTimeout(()=>void load(page),250);return()=>window.clearTimeout(timer)},[load,page])
   const setFilter=<K extends keyof PendingReviewFilters>(key:K,value:PendingReviewFilters[K])=>{setPage(1);setFilters(current=>({...current,[key]:value||undefined}))}
   const hasFilters=Object.values(filters).some(Boolean)
