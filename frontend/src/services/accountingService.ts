@@ -110,12 +110,13 @@ export const getMonthClosePreview=(year:number,month:number)=>apiGet<MonthCloseP
 export const getMonthCloses=()=>apiGet<MonthCloseRecord[]>('/accounting/month-closes')
 export const closeMonth=(year:number,month:number)=>apiPost<MonthCloseRecord>('/accounting/month-closes',{year,month})
 export const reopenMonth=(id:number,reason:string)=>apiPost<MonthCloseRecord>(`/accounting/month-closes/${id}/reopen`,{reason})
-export type JournalLine = {id:number;account_code:number;account_name:string;account_detail?:string|null;debit:number;credit:number}
+export type JournalLine = {id:number;account_code:number;account_name:string;account_type:'ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE';account_detail?:string|null;debit:number;credit:number}
 export type JournalDescriptionEdit = {id:number;previous_description:string;new_description:string;changed_at:string}
 export type JournalEntry = {id:number;transaction_date:string;description:string;related_reference:string|null;created_at:string;currency_code:string;base_currency_code:string;exchange_rate:number;description_edits:JournalDescriptionEdit[];lines:JournalLine[]}
 export const getJournalEntries = () => apiGet<JournalEntry[]>('/accounting/journal-entries')
 export const getJournalEntry = (id:number) => apiGet<JournalEntry>(`/accounting/journal-entries/${id}`)
 export const updateJournalEntryDescription = (id:number,description:string) => apiPatch<{id:number;description:string;description_edit:JournalDescriptionEdit}>(`/accounting/journal-entries/${id}/description`,{description})
+export const updateJournalEntryExpenseAccount = (id:number,expenseAccountCode:number) => apiPatch<{id:number;line_id:number;expense_account_code:number;expense_account_name:string}>(`/accounting/journal-entries/${id}/expense-account`,{expense_account_code:expenseAccountCode})
 export type PostingAccount = { id:number; code:number; name:string; account_type:'ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE'; is_cash_account:boolean }
 export const getPostingAccounts = () => apiGet<PostingAccount[]>('/accounting/accounts')
 export type CardPaymentRequest = { credit_card_id:number; bank_account_id:number|null; payment_credit_card_id?:number|null; credit_card_account_code:number; payment_account_code:number; amount:number; transaction_date:string; description:string }

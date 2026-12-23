@@ -589,7 +589,7 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
                     card_detail = f"{card.issuer_bank} · {card.card_name} •• {card.last4}"
             except ValueError:
                 pass
-        lines = [{"id": line.id, "account_code": account.code, "account_name": account.name, "account_detail": card_detail if account.code == 2110 else None, "debit": line.debit, "credit": line.credit} for line, account in rows]
+        lines = [{"id": line.id, "account_code": account.code, "account_name": account.name, "account_type": account.account_type, "account_detail": card_detail if account.code == 2110 else None, "debit": line.debit, "credit": line.credit} for line, account in rows]
         edits = db.query(JournalEntryDescriptionAudit).filter(JournalEntryDescriptionAudit.journal_entry_id == entry.id, JournalEntryDescriptionAudit.user_id == user.id).order_by(JournalEntryDescriptionAudit.changed_at.desc(), JournalEntryDescriptionAudit.id.desc()).all()
         source_currency = None
         if "·distribution:" in reference:
@@ -624,7 +624,7 @@ def journal_entry(entry_id: int, db: Session = Depends(get_db), user: User = Dep
                 card_detail = f"{card.issuer_bank} · {card.card_name} •• {card.last4}"
         except ValueError:
             pass
-    lines = [{"id": line.id, "account_code": account.code, "account_name": account.name,
+    lines = [{"id": line.id, "account_code": account.code, "account_name": account.name, "account_type": account.account_type,
               "account_detail": card_detail if account.code == 2110 else None,
               "debit": line.debit, "credit": line.credit} for line, account in rows]
     edits = (db.query(JournalEntryDescriptionAudit)
@@ -658,6 +658,43 @@ def journal_entry(entry_id: int, db: Session = Depends(get_db), user: User = Dep
 
 class JournalEntryDescriptionUpdate(BaseModel):
     description: str = Field(min_length=3, max_length=255)
+
+
+class JournalEntryExpenseAccountUpdate(BaseModel):
+    expense_account_code: int = Field(gt=0)
+
+
+@router.patch("/journal-entries/{entry_id}/expense-account")
+def update_journal_entry_expense_account(entry_id: int, request: JournalEntryExpenseAccountUpdate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    entry = db.query(JournalEntry).filter(JournalEntry.id == entry_id, JournalEntry.user_id == user.id).first()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Transaction was not found.")
+    if not (entry.related_reference or "").startswith(("bank-expense:", "credit-card-expense:", "property-expense:")):
+        raise HTTPException(status_code=422, detail="Only posted expense entries can be reclassified.")
+    target = db.query(Account).filter(
+        Account.code == request.expense_account_code,
+        Account.account_type == "EXPENSE",
+        Account.is_active.is_(True),
+        Account.allow_posting.is_(True),
+    ).first()
+    if target is None:
+        raise HTTPException(status_code=422, detail="The selected expense category is not available.")
+    expense_lines = (
+        db.query(JournalLine)
+        .join(Account, JournalLine.account_id == Account.id)
+        .filter(
+            JournalLine.journal_entry_id == entry.id,
+            JournalLine.debit > 0,
+            Account.account_type == "EXPENSE",
+        )
+        .all()
+    )
+    if len(expense_lines) != 1:
+        raise HTTPException(status_code=422, detail="This entry does not contain one reclassifiable expense line.")
+    line = expense_lines[0]
+    line.account_id = target.id
+    db.commit()
+    return {"id": entry.id, "line_id": line.id, "expense_account_code": target.code, "expense_account_name": target.name}
 
 
 @router.patch("/journal-entries/{entry_id}/description")
