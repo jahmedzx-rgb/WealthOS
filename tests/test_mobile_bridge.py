@@ -228,6 +228,12 @@ def test_transfer_classification_uses_owned_source_and_destination_accounts():
     assert _owner_aware_operation_type("Card payment", third_party, owned) == "Card payment"
 
 
+def test_alrajhi_internal_outgoing_wording_to_external_account_is_expense():
+    body = "حوالة داخلية صادرة بـSR 44 من1168 لـ4336;عبدالله الجهني 26/11/3 14:53"
+
+    assert _owner_aware_operation_type("Transfer", body, {"1168", "7304", "0202"}) == "Expense"
+
+
 def test_ingestion_classifies_third_party_outgoing_transfer_as_expense():
     db = make_db()
     user = User(email="owner-aware@example.com", full_name="Owner Aware", is_active=True)

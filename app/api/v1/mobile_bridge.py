@@ -45,7 +45,7 @@ from app.security.web_auth import check_rate_limit, client_key, token_digest
 router = APIRouter(prefix="/mobile", tags=["Mobile bridge"])
 
 OUTGOING_TRANSFER_PATTERN = re.compile(
-    r"(?:حوالة|تحويل)\s+(?:مالية\s+)?صادرة|"
+    r"(?:حوالة|تحويل)\s+(?:(?:مالية|داخلية|محلية)\s+){0,2}صادرة|"
     r"outgoing(?:\s+\w+){0,3}\s+transfer|transfer\s+(?:sent|outgoing)",
     re.I,
 )
