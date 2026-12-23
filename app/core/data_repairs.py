@@ -780,8 +780,8 @@ def post_confirmed_abyan_us_november_calls(db: Session) -> bool:
         evidence = f"{operation.description}\n{operation.source_text}"
         expected_amount = quantity * price * Decimal("100")
         if (
-            "Abyan Trade" not in evidence
-            or symbol not in evidence
+            symbol not in evidence
+            or "Your sell order for" not in evidence
             or "sell" not in evidence.lower()
             or (operation.currency or "").upper() != "USD"
             or Decimal(operation.amount or 0) != expected_amount
