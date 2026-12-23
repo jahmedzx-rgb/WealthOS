@@ -97,6 +97,17 @@ _SNB_CAPITAL_NOVEMBER_POSTING_PLAN = (
     (2579, "BUY", "6015", Decimal("2"), Decimal("2.64"), Decimal("0.01")),
 )
 
+# Two Abyan US covered-call fills that are fully matched between the phone
+# notifications and the November broker statement.  The statement supplies
+# the all-in USD commission that is not present in the SMS.  UUUU is
+# intentionally excluded until older records prove the historical 200-share
+# cover for its two contracts.
+_ABYAN_US_NOVEMBER_CONFIRMED_CALLS = (
+    # imported operation, option symbol, contracts, premium, all-in commission
+    (1925, "ZETA261113C00036500", Decimal("1"), Decimal("0.60"), Decimal("2.46")),
+    (1939, "FEPI270416C00037000", Decimal("1"), Decimal("1.00"), Decimal("2.46")),
+)
+
 
 def _last_four(value: str | None) -> str:
     digits = re.sub(r"\D", "", value or "")
@@ -704,6 +715,112 @@ def post_snb_capital_november_statement(db: Session) -> bool:
             operation.posting_reference = f"income:{entry.id}"
 
         entry.related_reference = f"imported-operation:{operation.id}"
+        operation.status = "CONFIRMED"
+        operation.posted_at = datetime.now(UTC)
+        db.commit()
+        changed = True
+
+    return changed
+
+
+def post_confirmed_abyan_us_november_calls(db: Session) -> bool:
+    """Post only the two statement-confirmed Abyan US covered calls.
+
+    Each row is tied to its exact imported-operation id, option symbol, SMS
+    amount, USD currency, and the owner's single Abyan US portfolio.  Already
+    posted rows are safe no-ops.  Other Abyan rows - especially UUUU, points
+    conversions, and the destination-less withdrawal - remain pending.
+    """
+    operation_ids = [item[0] for item in _ABYAN_US_NOVEMBER_CONFIRMED_CALLS]
+    operations = {
+        item.id: item
+        for item in (
+            db.query(ImportedOperation)
+            .join(ImportBatch)
+            .filter(ImportedOperation.id.in_(operation_ids))
+            .all()
+        )
+    }
+    if set(operations) != set(operation_ids):
+        return False
+
+    user_ids = {item.batch.user_id for item in operations.values()}
+    if len(user_ids) != 1:
+        return False
+    user_id = user_ids.pop()
+
+    portfolio = (
+        db.query(Portfolio)
+        .join(Entity, Entity.id == Portfolio.entity_id)
+        .join(Broker, Broker.id == Portfolio.broker_id)
+        .filter(
+            Entity.user_id == user_id,
+            Portfolio.name == "Abyan US Portfolio",
+            Broker.name == "Abyan Trading",
+        )
+        .one_or_none()
+    )
+    if portfolio is None or portfolio.broker_id is None:
+        return False
+
+    symbols = {item[1] for item in _ABYAN_US_NOVEMBER_CONFIRMED_CALLS}
+    securities = {
+        item.symbol: item
+        for item in db.query(Security).filter(Security.symbol.in_(symbols)).all()
+    }
+    if set(securities) != symbols:
+        return False
+
+    for operation_id, symbol, quantity, price, _commission in _ABYAN_US_NOVEMBER_CONFIRMED_CALLS:
+        operation = operations[operation_id]
+        if operation.status == "CONFIRMED" and operation.posting_reference:
+            continue
+        if operation.status != "PENDING" or operation.posting_reference:
+            return False
+        evidence = f"{operation.description}\n{operation.source_text}"
+        expected_amount = quantity * price * Decimal("100")
+        if (
+            "Abyan Trade" not in evidence
+            or symbol not in evidence
+            or "sell" not in evidence.lower()
+            or (operation.currency or "").upper() != "USD"
+            or Decimal(operation.amount or 0) != expected_amount
+        ):
+            return False
+
+    changed = False
+    for operation_id, symbol, quantity, price, commission in _ABYAN_US_NOVEMBER_CONFIRMED_CALLS:
+        operation = operations[operation_id]
+        if operation.status == "CONFIRMED" and operation.posting_reference:
+            continue
+
+        raw_date = (operation.transaction_date or "2026-11-01").replace("Z", "+00:00")
+        trade_date = datetime.fromisoformat(raw_date)
+        if trade_date.tzinfo is None:
+            trade_date = trade_date.replace(tzinfo=UTC)
+
+        try:
+            result = SellStockService(db, user_id).sell(
+                portfolio_id=portfolio.id,
+                broker_id=portfolio.broker_id,
+                security_id=securities[symbol].id,
+                quantity=quantity,
+                price=price,
+                commission=commission,
+                trade_date=trade_date,
+            )
+        except ValueError:
+            db.rollback()
+            continue
+
+        trade = result["trade"]
+        entry = result["journal_entry"]
+        entry.related_reference = f"imported-operation:{operation.id}"
+        operation.operation_type = "Trade"
+        operation.manual_operation_type = "Trade"
+        operation.matched_entity_type = "trade"
+        operation.matched_entity_id = trade.id
+        operation.posting_reference = f"trade:{trade.id}"
         operation.status = "CONFIRMED"
         operation.posted_at = datetime.now(UTC)
         db.commit()
