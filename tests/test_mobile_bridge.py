@@ -172,6 +172,20 @@ def test_financial_parser_is_sender_agnostic_for_approved_institutions():
         assert parsed.amount == Decimal("25.00")
 
 
+def test_alrajhi_incoming_transfer_reads_sr_amount_and_currency():
+    parsed = parse_financial_message(
+        "AlRajhiBank",
+        "حوالة داخلية واردة، SR 44 1168 من7304 أحمد الغامدي",
+        datetime(2026, 11, 3, 14, 30, tzinfo=UTC),
+    )
+
+    assert parsed is not None
+    assert parsed.operation_type == "Transfer"
+    assert parsed.amount == Decimal("44")
+    assert parsed.currency == "SAR"
+    assert _owner_aware_operation_type(parsed.operation_type, parsed.description, {"1168", "7304"}) == "Transfer"
+
+
 def test_transfer_classification_uses_owned_source_and_destination_accounts():
     owned = {"0202", "2305"}
     own_account = "حوالة مالية صادرة من حساب: 3774** إلى حساب: 0202** القيمة: SAR 252.13"

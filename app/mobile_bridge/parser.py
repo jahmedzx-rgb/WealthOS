@@ -25,13 +25,13 @@ OTP_PATTERN = re.compile(
     re.I,
 )
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|راتب|توزيع|استلام", re.I)
-AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
-CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|ر\.?س|ريال|USD|\$|⃁)", re.I)
+AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|\bSR\b|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
+CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|\bSR\b|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|\bSR\b|ر\.?س|ريال|USD|\$|⃁)", re.I)
 TRANSACTION_CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     # Android notifications often put the verb and amount on separate lines.
     r"[^\d]{0,80}?"
-    r"(?:SAR|ر\.?س|USD|\$|⃁)\s*"
+    r"(?:SAR|\bSR\b|ر\.?س|USD|\$|⃁)\s*"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
     re.I,
 )
@@ -39,14 +39,14 @@ TRANSACTION_AMOUNT_CURRENCY_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     r"[^\d]{0,80}?"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*"
-    r"(?:SAR|ر\.?س|USD|\$|⃁)",
+    r"(?:SAR|\bSR\b|ر\.?س|USD|\$|⃁)",
     re.I,
 )
 TRANSACTION_AMOUNT_PATTERN = re.compile(
     r"(?:purchase|payment|withdrawal|withdraw|شراء|مشتريات|سحب)"
     r"\s*(?:ب(?:مبلغ|قيمة)\s*)?"
     r"(?:[:：\-–—]\s*)?"
-    r"(?:(?:SAR|ر\.?س|USD|\$|⃁)\s*)?"
+    r"(?:(?:SAR|\bSR\b|ر\.?س|USD|\$|⃁)\s*)?"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)",
     re.I,
 )
@@ -119,7 +119,7 @@ def classify(value: str) -> str:
 def currency_from(value: str) -> str | None:
     if re.search(r"USD|\$", value, re.I):
         return "USD"
-    if re.search(r"SAR|ر\.?س|ريال|⃁", value, re.I):
+    if re.search(r"SAR|\bSR\b|ر\.?س|ريال|⃁", value, re.I):
         return "SAR"
     return None
 

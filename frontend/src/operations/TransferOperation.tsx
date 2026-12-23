@@ -15,7 +15,17 @@ const accountLast4=(value:string)=>normalizeDigits(value).replace(/\D/g,'').slic
 const transferSuffixes=(value:string)=>{
   const text=normalizeDigits(value)
   const source=text.match(/(?:^|\s)(?:من|from)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
-  const destination=text.match(/(?:^|\s)(?:إلى|الى|ل|to)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
+  const explicitDestination=text.match(/(?:^|\s)(?:إلى|الى|لـ?|to)\s*(?:حساب\s*)?[*xX•·\s]*([0-9]{4})\*?/i)?.[1]??null
+  // Al Rajhi inbound messages can put the receiving account immediately
+  // before "من/from" without an إلى/to marker: "... SR 44 1168 من 7304".
+  // In that layout the first suffix is the destination and the suffix after
+  // من/from is the source account.
+  const implicitInboundDestination=/(?:حوالة|تحويل|transfer).{0,50}(?:واردة|وارد|incoming)/i.test(text)
+    ?text.match(/(?:SAR|\bSR\b|ر\.?س|ريال)\s*\d[\d,.]*\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
+      ??text.match(/\d[\d,.]*\s*(?:SAR|\bSR\b|ر\.?س|ريال)\s*[*xX•·\s]*([0-9]{4})\s*(?:من|from)\b/i)?.[1]
+      ??null
+    :null
+  const destination=explicitDestination??implicitInboundDestination
   return{source,destination}
 }
 
