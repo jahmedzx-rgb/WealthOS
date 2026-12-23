@@ -12,6 +12,7 @@ from app.accounting.services.funds_transfer_service import (
 )
 from app.accounting.models import BankAccount, JournalEntry, JournalLine
 from app.investing.models.investment_platform import InvestmentPlatform
+from app.investing.services.portfolio_service import PortfolioService
 from app.core.balance_policy import has_insufficient_balance
 
 
@@ -42,6 +43,8 @@ class TransferService:
         to_bank = None
         from_platform = None
         to_platform = None
+        from_portfolio = None
+        to_portfolio = None
         if request.from_account_code == 1120:
             if request.from_bank_account_id is None:
                 raise ValueError("اختر الحساب البنكي المصدر.")
@@ -78,18 +81,42 @@ class TransferService:
             ).with_for_update().first()
             if to_platform is None:
                 raise ValueError("لم يتم العثور على منصة التحويل الوجهة.")
+        if request.from_portfolio_id is not None:
+            if request.from_account_code != 1130:
+                raise ValueError("يجب أن يستخدم رصيد المحفظة حساب نقد الوسطاء.")
+            from_portfolio = PortfolioService(self.db).get(
+                request.from_portfolio_id,
+                self.funds_transfer_service.user_id,
+            )
+            if has_insufficient_balance(from_portfolio.cash_balance, request.amount):
+                raise ValueError("لا يحتوي رصيد المحفظة المصدر على مبلغ كافٍ.")
+        if request.to_portfolio_id is not None:
+            if request.to_account_code != 1130:
+                raise ValueError("يجب أن يستخدم رصيد المحفظة حساب نقد الوسطاء.")
+            to_portfolio = PortfolioService(self.db).get(
+                request.to_portfolio_id,
+                self.funds_transfer_service.user_id,
+            )
+        if (from_platform and from_portfolio) or (to_platform and to_portfolio):
+            raise ValueError("اختر منصة أو محفظة واحدة لكل طرف من التحويل.")
         if from_platform and to_platform and from_platform.id == to_platform.id:
             raise ValueError("يجب أن تختلف منصة التحويل المصدر عن الوجهة.")
+        if from_portfolio and to_portfolio and from_portfolio.id == to_portfolio.id:
+            raise ValueError("يجب أن تختلف محفظة التحويل المصدرة عن الوجهة.")
         if from_platform and to_bank and from_platform.currency_code != to_bank.currency_code:
             raise ValueError("تتطلب عملية التحويل تطابق عملة المنصة والحساب البنكي.")
         if from_bank and to_platform and from_bank.currency_code != to_platform.currency_code:
             raise ValueError("تتطلب عملية التحويل تطابق عملة الحساب البنكي والمنصة.")
+        if from_portfolio and to_bank and from_portfolio.base_currency.code != to_bank.currency_code:
+            raise ValueError("تتطلب عملية التحويل تطابق عملة المحفظة والحساب البنكي.")
+        if from_bank and to_portfolio and from_bank.currency_code != to_portfolio.base_currency.code:
+            raise ValueError("تتطلب عملية التحويل تطابق عملة الحساب البنكي والمحفظة.")
         if from_bank and to_bank:
             if from_bank.id == to_bank.id:
                 raise ValueError("يجب أن يختلف الحساب البنكي المصدر عن الوجهة.")
             if from_bank.currency_code != to_bank.currency_code:
                 raise ValueError("تتطلب التحويلات البنكية المباشرة تطابق العملات.")
-        if request.from_account_code != 1120 and from_platform is None:
+        if request.from_account_code != 1120 and from_platform is None and from_portfolio is None:
             available = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.funds_transfer_service.user_id, JournalLine.account_id == from_account.id).scalar()
             if has_insufficient_balance(available, request.amount):
                 raise ValueError("لا يحتوي الحساب المصدر على رصيد كافٍ.")
@@ -111,5 +138,9 @@ class TransferService:
             from_platform.cash_balance -= request.amount
         if to_platform:
             to_platform.cash_balance += request.amount
+        if from_portfolio:
+            from_portfolio.cash_balance -= request.amount
+        if to_portfolio:
+            to_portfolio.cash_balance += request.amount
         self.db.commit()
         return entry

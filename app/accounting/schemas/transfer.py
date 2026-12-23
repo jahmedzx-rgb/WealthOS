@@ -17,6 +17,10 @@ class TransferRequest(BaseModel):
 
     to_investment_platform_id: int | None = Field(default=None, gt=0)
 
+    from_portfolio_id: int | None = Field(default=None, gt=0)
+
+    to_portfolio_id: int | None = Field(default=None, gt=0)
+
     amount: Decimal = Field(..., gt=0)
 
     transaction_date: datetime

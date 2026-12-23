@@ -9,6 +9,7 @@ import { postingReference, toLocalDateTime, useImportedOperationDraft } from '..
 import { getBankAccounts, type BankAccount } from '../services/accountingService'
 import { useLanguage } from '../context/LanguageContext'
 import { getFinancialPlatforms, type FinancialPlatform } from '../services/financialPlatformService'
+import { usePortfolios } from '../hooks/usePortfolios'
 
 const normalizeDigits=(value:string)=>value.replace(/[٠-٩]/g,digit=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace(/[۰-۹]/g,digit=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
 const accountLast4=(value:string)=>normalizeDigits(value).replace(/\D/g,'').slice(-4)
@@ -34,6 +35,7 @@ export default function TransferOperation() {
   const {t,language}=useLanguage()
   const imported=useImportedOperationDraft()
   const {accounts,loading,error}=usePostingAccounts()
+  const {portfolios,loading:portfoliosLoading,error:portfoliosError}=usePortfolios()
   const cashAccounts=accounts.filter(account=>account.is_cash_account)
   const [fromAccountCode, setFromAccountCode] =
     useState('')
@@ -43,8 +45,8 @@ export default function TransferOperation() {
   const [fromBankAccountId,setFromBankAccountId]=useState('')
   const [toBankAccountId,setToBankAccountId]=useState('')
   const [platforms,setPlatforms]=useState<FinancialPlatform[]>([])
-  const [fromPlatformId,setFromPlatformId]=useState('')
-  const [toPlatformId,setToPlatformId]=useState('')
+  const [fromBrokerageTarget,setFromBrokerageTarget]=useState('')
+  const [toBrokerageTarget,setToBrokerageTarget]=useState('')
   const [amount, setAmount] = useState(imported.draft?.amount==null?'':String(Math.abs(imported.draft.amount)))
   const [transactionDate, setTransactionDate] =
     useState(toLocalDateTime(imported.draft?.transaction_date))
@@ -63,6 +65,15 @@ export default function TransferOperation() {
     if(destination){setToAccountCode('1120');setToBankAccountId(String(destination.id))}
     prefillApplied.current=true
   },[bankAccounts,imported.draft?.description])
+  useEffect(()=>{
+    if(!imported.draft?.description||!portfolios.length||toBrokerageTarget)return
+    const normalized=normalizeDigits(imported.draft.description).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
+    const matched=portfolios.find(portfolio=>[portfolio.broker_name,portfolio.name].filter(Boolean).some(value=>normalized.includes(String(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,''))))
+    if(matched&&/(?:الحساب\s+الاستثماري|investment)/i.test(imported.draft.description)){
+      setToAccountCode('1130')
+      setToBrokerageTarget(`portfolio:${matched.id}`)
+    }
+  },[imported.draft?.description,portfolios,toBrokerageTarget])
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
@@ -75,8 +86,10 @@ export default function TransferOperation() {
         to_account_code: Number(toAccountCode),
         from_bank_account_id: fromAccountCode==='1120'?Number(fromBankAccountId):undefined,
         to_bank_account_id: toAccountCode==='1120'?Number(toBankAccountId):undefined,
-        from_investment_platform_id: fromAccountCode==='1130'?Number(fromPlatformId):undefined,
-        to_investment_platform_id: toAccountCode==='1130'?Number(toPlatformId):undefined,
+        from_investment_platform_id: fromAccountCode==='1130'&&fromBrokerageTarget.startsWith('platform:')?Number(fromBrokerageTarget.split(':')[1]):undefined,
+        to_investment_platform_id: toAccountCode==='1130'&&toBrokerageTarget.startsWith('platform:')?Number(toBrokerageTarget.split(':')[1]):undefined,
+        from_portfolio_id: fromAccountCode==='1130'&&fromBrokerageTarget.startsWith('portfolio:')?Number(fromBrokerageTarget.split(':')[1]):undefined,
+        to_portfolio_id: toAccountCode==='1130'&&toBrokerageTarget.startsWith('portfolio:')?Number(toBrokerageTarget.split(':')[1]):undefined,
         amount: Number(amount),
         transaction_date: transactionDate,
         description,
@@ -108,7 +121,7 @@ export default function TransferOperation() {
 
       {fromAccountCode==='1120'&&<div><label>{t('Source Bank Account')}</label><select value={fromBankAccountId} onChange={event=>setFromBankAccountId(event.target.value)}><option value="">{t('Select Source Bank Account')}</option>{bankAccounts.map(account=><option value={account.id} key={account.id}>{bankAccountLabel(account,language)}</option>)}</select></div>}
 
-      {fromAccountCode==='1130'&&<div><label>{t('Source Investment Platform')}</label><select value={fromPlatformId} onChange={event=>setFromPlatformId(event.target.value)}><option value="">{t('Select Source Platform')}</option>{platforms.filter(platform=>platform.id).map(platform=><option value={platform.id} key={platform.id}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
+      {fromAccountCode==='1130'&&<div><label>{t('Source Brokerage Account')}</label><select value={fromBrokerageTarget} onChange={event=>setFromBrokerageTarget(event.target.value)}><option value="">{t('Select Source Brokerage Account')}</option><optgroup label={t('Brokerage portfolios')}>{portfolios.map(portfolio=><option value={`portfolio:${portfolio.id}`} key={`portfolio:${portfolio.id}`}>{portfolio.broker_name?`${portfolio.broker_name} · `:''}{portfolio.name} · {portfolio.base_currency_code} {Number(portfolio.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</optgroup><optgroup label={t('Investment platforms')}>{platforms.filter(platform=>platform.id).map(platform=><option value={`platform:${platform.id}`} key={`platform:${platform.id}`}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</optgroup></select></div>}
 
       <div>
         <label>{t('To Account')}</label>
@@ -123,7 +136,7 @@ export default function TransferOperation() {
 
       {toAccountCode==='1120'&&<div><label>{t('Destination Bank Account')}</label><select value={toBankAccountId} onChange={event=>setToBankAccountId(event.target.value)}><option value="">{t('Select Destination Bank Account')}</option>{bankAccounts.filter(account=>String(account.id)!==fromBankAccountId).map(account=><option value={account.id} key={account.id}>{bankAccountLabel(account,language)}</option>)}</select></div>}
 
-      {toAccountCode==='1130'&&<div><label>{t('Destination Investment Platform')}</label><select value={toPlatformId} onChange={event=>setToPlatformId(event.target.value)}><option value="">{t('Select Destination Platform')}</option>{platforms.filter(platform=>platform.id&&String(platform.id)!==fromPlatformId).map(platform=><option value={platform.id} key={platform.id}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</select></div>}
+      {toAccountCode==='1130'&&<div><label>{t('Destination Brokerage Account')}</label><select value={toBrokerageTarget} onChange={event=>setToBrokerageTarget(event.target.value)}><option value="">{t('Select Destination Brokerage Account')}</option><optgroup label={t('Brokerage portfolios')}>{portfolios.filter(portfolio=>`portfolio:${portfolio.id}`!==fromBrokerageTarget).map(portfolio=><option value={`portfolio:${portfolio.id}`} key={`portfolio:${portfolio.id}`}>{portfolio.broker_name?`${portfolio.broker_name} · `:''}{portfolio.name} · {portfolio.base_currency_code} {Number(portfolio.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</optgroup><optgroup label={t('Investment platforms')}>{platforms.filter(platform=>platform.id&&`platform:${platform.id}`!==fromBrokerageTarget).map(platform=><option value={`platform:${platform.id}`} key={`platform:${platform.id}`}>{language==='ar'?platform.name_ar:platform.name} · {platform.currency_code??'SAR'} {Number(platform.cash_balance??0).toLocaleString(language==='ar'?'ar-SA':'en-US',{minimumFractionDigits:2})}</option>)}</optgroup></select></div>}
 
       <div>
         <label>{t('Amount')}</label>
@@ -161,8 +174,8 @@ export default function TransferOperation() {
         />
       </div>
 
-      {error&&<p>{error}</p>}
-      <button type="submit" disabled={loading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromPlatformId)||(toAccountCode==='1130'&&!toPlatformId)}>
+      {(error||portfoliosError)&&<p>{error||portfoliosError}</p>}
+      <button type="submit" disabled={loading||portfoliosLoading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromBrokerageTarget)||(toAccountCode==='1130'&&!toBrokerageTarget)}>
         {t('Transfer')}
       </button>
 
