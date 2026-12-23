@@ -132,3 +132,42 @@ def test_bank_transfer_can_fund_a_brokerage_portfolio():
     assert db.get(BankAccount, 1).current_balance == Decimal("100")
     assert db.get(Portfolio, 1).cash_balance == Decimal("100")
 
+
+def test_imported_bank_to_portfolio_transfer_is_idempotent():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Currency.__table__, Entity.__table__, Broker.__table__,
+        PortfolioStrategy.__table__, PortfolioObjective.__table__, Portfolio.__table__,
+        Account.__table__, JournalEntry.__table__, JournalLine.__table__, BankAccount.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="owner@example.com", full_name="Owner"))
+    db.add(Currency(id=1, code="SAR", name="Saudi Riyal", symbol="SAR", is_active=True))
+    db.add(Entity(id=1, user_id=1, code="PERSONAL-1", name="Owner", entity_type="PERSONAL", base_currency_id=1))
+    db.add(Broker(id=1, user_id=1, code="SNB_CAPITAL", name="SNB Capital", is_active=True))
+    db.add(PortfolioStrategy(id=1, code="GENERAL", name="General", description="General", is_active=True))
+    db.add(PortfolioObjective(id=1, code="GROWTH", name="Growth", description="Growth", is_active=True))
+    db.add_all([
+        Account(code=1120, name="Bank Accounts", account_type="ASSET", normal_balance="DEBIT"),
+        Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT"),
+        BankAccount(id=1, user_id=1, bank_name="SNB", account_type="CURRENT", account_name="Current account",
+                    account_identifier="2305", current_balance=Decimal("200"), currency_code="SAR"),
+        Portfolio(id=1, code="PORT-SNB", name="SNB portfolio", entity_id=1, broker_id=1,
+                  strategy_id=1, objective_id=1, base_currency_id=1, cash_balance=Decimal("0"), is_active=True),
+    ])
+    db.commit()
+    request = TransferRequest(
+        from_account_code=1120, to_account_code=1130,
+        from_bank_account_id=1, to_portfolio_id=1, imported_operation_id=2580,
+        amount=Decimal("100"), transaction_date=datetime(2026, 11, 5, 10, 42, tzinfo=UTC),
+        description="SNB Capital portfolio funding",
+    )
+
+    created = TransferService(db, 1).execute(request)
+    replayed = TransferService(db, 1).execute(request)
+
+    assert replayed.id == created.id
+    assert db.query(JournalEntry).count() == 1
+    assert db.get(BankAccount, 1).current_balance == Decimal("100")
+    assert db.get(Portfolio, 1).cash_balance == Decimal("100")
+

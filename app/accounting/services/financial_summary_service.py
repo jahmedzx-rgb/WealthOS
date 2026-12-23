@@ -200,7 +200,7 @@ class FinancialSummaryService:
             cash_change = cash_changes.get(entry.id, Decimal("0.00"))
             income_change = income_changes.get(entry.id, Decimal("0.00"))
             expense_change = expense_changes.get(entry.id, Decimal("0.00"))
-            display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("credit-card-sadad:", "historical-portfolio-movement:")) else asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
+            display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("account-transfer:", "credit-card-sadad:", "historical-portfolio-movement:")) else asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
             reward_source = self._in_kind_reward_source(reference)
             if reward_source:
                 display_amount = reward_source[0]
@@ -438,7 +438,7 @@ class FinancialSummaryService:
             reference = entry.related_reference or ""
             income_change = entry_income_changes.get(entry.id, Decimal("0.00"))
             expense_change = entry_expense_changes.get(entry.id, Decimal("0.00"))
-            display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("credit-card-sadad:", "historical-portfolio-movement:")) else entry_asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
+            display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("account-transfer:", "credit-card-sadad:", "historical-portfolio-movement:")) else entry_asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
             reward_source = self._in_kind_reward_source(reference)
             if reward_source:
                 display_amount = reward_source[0]

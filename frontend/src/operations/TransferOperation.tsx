@@ -54,6 +54,8 @@ export default function TransferOperation() {
     useState(imported.draft?.description||t('Funds transfer'))
 
   const [message, setMessage] = useState('')
+  const [submitting,setSubmitting]=useState(false)
+  const submittingRef=useRef(false)
   const prefillApplied=useRef(false)
   useEffect(()=>{getBankAccounts().then(setBankAccounts).catch(()=>setBankAccounts([]));getFinancialPlatforms().then(setPlatforms).catch(()=>setPlatforms([]))},[])
   useEffect(()=>{
@@ -80,6 +82,10 @@ export default function TransferOperation() {
   ) {
     event.preventDefault()
 
+    if(submittingRef.current)return
+    submittingRef.current=true
+    setSubmitting(true)
+
     try {
       const result=await transfer({
         from_account_code: Number(fromAccountCode),
@@ -90,6 +96,7 @@ export default function TransferOperation() {
         to_investment_platform_id: toAccountCode==='1130'&&toBrokerageTarget.startsWith('platform:')?Number(toBrokerageTarget.split(':')[1]):undefined,
         from_portfolio_id: fromAccountCode==='1130'&&fromBrokerageTarget.startsWith('portfolio:')?Number(fromBrokerageTarget.split(':')[1]):undefined,
         to_portfolio_id: toAccountCode==='1130'&&toBrokerageTarget.startsWith('portfolio:')?Number(toBrokerageTarget.split(':')[1]):undefined,
+        imported_operation_id: imported.draft?.id,
         amount: Number(amount),
         transaction_date: transactionDate,
         description,
@@ -100,6 +107,9 @@ export default function TransferOperation() {
       setMessage(t('Transfer completed successfully.'))
     } catch {
       setMessage(t('Unable to complete the transfer.'))
+    } finally {
+      submittingRef.current=false
+      setSubmitting(false)
     }
   }
 
@@ -175,7 +185,7 @@ export default function TransferOperation() {
       </div>
 
       {(error||portfoliosError)&&<p>{error||portfoliosError}</p>}
-      <button type="submit" disabled={loading||portfoliosLoading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromBrokerageTarget)||(toAccountCode==='1130'&&!toBrokerageTarget)}>
+      <button type="submit" disabled={submitting||loading||portfoliosLoading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromBrokerageTarget)||(toAccountCode==='1130'&&!toBrokerageTarget)}>
         {t('Transfer')}
       </button>
 

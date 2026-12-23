@@ -28,6 +28,19 @@ class TransferService:
         self,
         request: TransferRequest,
     ):
+        related_reference = (
+            f"account-transfer:imported:{request.imported_operation_id}"
+            if request.imported_operation_id is not None
+            else f"account-transfer:{request.from_account_code}:{request.to_account_code}"
+        )
+        if request.imported_operation_id is not None:
+            existing = self.db.query(JournalEntry).filter(
+                JournalEntry.user_id == self.funds_transfer_service.user_id,
+                JournalEntry.related_reference == related_reference,
+            ).first()
+            if existing is not None:
+                return existing
+
         from_account = (
             self.account_resolver.get_by_code(
                 request.from_account_code,
@@ -127,7 +140,7 @@ class TransferService:
             amount=request.amount,
             description=request.description,
             transaction_date=request.transaction_date,
-            related_reference=f"account-transfer:{request.from_account_code}:{request.to_account_code}",
+            related_reference=related_reference,
             auto_commit=False,
         )
         if from_bank:

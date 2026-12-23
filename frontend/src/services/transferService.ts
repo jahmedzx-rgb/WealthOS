@@ -9,6 +9,7 @@ type TransferRequest = {
   to_investment_platform_id?: number
   from_portfolio_id?: number
   to_portfolio_id?: number
+  imported_operation_id?: number
   amount: number
   transaction_date: string
   description: string

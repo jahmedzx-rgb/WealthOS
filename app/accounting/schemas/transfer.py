@@ -21,6 +21,8 @@ class TransferRequest(BaseModel):
 
     to_portfolio_id: int | None = Field(default=None, gt=0)
 
+    imported_operation_id: int | None = Field(default=None, gt=0)
+
     amount: Decimal = Field(..., gt=0)
 
     transaction_date: datetime
