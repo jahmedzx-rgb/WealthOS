@@ -101,6 +101,15 @@ def test_security_trades_are_neutral_trade_activity_not_expenses():
     assert "'Expense','Trade','Accrued Return'" in ACTIVITY_PAGE
 
 
+def test_credit_card_cash_advance_is_a_neutral_transfer_not_income():
+    """Cash entering a bank from an owned card creates debt; it is not earned income."""
+    reference = "reference.startsWith('credit-card-cash-advance:')"
+    assert reference in ACTIVITY_PAGE
+    assert reference in RECENT_ACTIVITY
+    assert "cardToCard||cardCashAdvance?'Transfer'" in ACTIVITY_PAGE
+    assert "'Credit Card Cash Transfer'" in ACTIVITY_LABELS
+
+
 def test_deposit_returns_switch_from_accrued_to_income_after_closure():
     assert "item.return_status==='REALIZED'" in ACTIVITY_PAGE
     assert "depositReturn&&!realizedReturn" in ACTIVITY_PAGE
