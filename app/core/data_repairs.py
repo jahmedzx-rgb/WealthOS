@@ -9,7 +9,9 @@ from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescri
 from app.accounting.models.journal_line import JournalLine
 from app.core.models.entity import Entity
 from app.document_imports.models import ImportedOperation
+from app.document_imports.classification_feedback import operation_feedback_key
 from app.investing.models.broker import Broker
+from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
 
 
@@ -22,6 +24,10 @@ _TRANSFER_AMOUNT = Decimal("100.00")
 _WADAIE_INCOME_DESCRIPTION = (
     "Wadaie deposit income · AlAhli Tadawul · Saudi Stocks · SAR 100.00"
 )
+_WADAIE_BANK_INCOME_ENTRIES = {
+    406: Decimal("252.13"),
+    407: Decimal("500.00"),
+}
 
 
 def _last_four(value: str | None) -> str:
@@ -248,3 +254,73 @@ def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
         operation.posting_reference = f"income:{entry.id}"
     db.commit()
     return True
+
+
+def reclassify_wadaie_bank_receipts_as_income(db: Session) -> bool:
+    """Correct the two confirmed Nov 1 Wadaie receipts from transfers to income.
+
+    The bank receipts are real, while their original transfer posting also reduced
+    Wadaie's platform cash. Reclassifying the credit to Interest Income and restoring
+    platform cash records the receipts as new return without reducing principal.
+    Exact entry ids, ledger lines, amounts, sender text, and platform ownership guard
+    this production repair and make repeat service starts no-ops.
+    """
+    interest_income = (
+        db.query(Account)
+        .filter(Account.name == "Interest Income", Account.is_active.is_(True))
+        .one_or_none()
+    )
+    if interest_income is None:
+        return False
+
+    changed = False
+    for entry_id, amount in _WADAIE_BANK_INCOME_ENTRIES.items():
+        entry = db.query(JournalEntry).filter(
+            JournalEntry.id == entry_id,
+            JournalEntry.description.ilike("WADAIE ·%"),
+            JournalEntry.related_reference == "account-transfer:1130:1120",
+        ).one_or_none()
+        if entry is None:
+            continue
+
+        lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).all()
+        bank_line = next((line for line in lines if line.account.code == 1120 and Decimal(line.debit) == amount and Decimal(line.credit) == 0), None)
+        platform_line = next((line for line in lines if line.account.code == 1130 and Decimal(line.debit) == 0 and Decimal(line.credit) == amount), None)
+        if len(lines) != 2 or bank_line is None or platform_line is None:
+            continue
+
+        wadaie = db.query(InvestmentPlatform).filter(
+            InvestmentPlatform.user_id == entry.user_id,
+            InvestmentPlatform.code == "WADAIE",
+            InvestmentPlatform.is_active.is_(True),
+        ).one_or_none()
+        if wadaie is None:
+            continue
+
+        operations = db.query(ImportedOperation).filter(
+            ImportedOperation.posting_reference == f"transfer:{entry.id}",
+            ImportedOperation.amount == amount,
+        ).all()
+        if len(operations) > 1:
+            continue
+        operation = operations[0] if operations else None
+        if operation is not None and operation.batch.user_id != entry.user_id:
+            continue
+
+        platform_line.account_id = interest_income.id
+        wadaie.cash_balance = Decimal(wadaie.cash_balance) + amount
+        entry.related_reference = (
+            f"deposit-income:imported:{operation.id}"
+            if operation is not None
+            else f"deposit-income:wadaie:{entry.id}"
+        )
+        if operation is not None:
+            operation.operation_type = "Income"
+            operation.manual_operation_type = "Income"
+            operation.classification_key = operation.classification_key or operation_feedback_key(operation)
+            operation.posting_reference = f"income:{entry.id}"
+        changed = True
+
+    if changed:
+        db.commit()
+    return changed

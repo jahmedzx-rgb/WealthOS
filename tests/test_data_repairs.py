@@ -12,6 +12,7 @@ from app.core.data_repairs import (
     _SNB_CAPITAL_TRANSFER_DESCRIPTION,
     _WADAIE_INCOME_DESCRIPTION,
     reclassify_snb_capital_funding_as_wadaie_income,
+    reclassify_wadaie_bank_receipts_as_income,
     repair_duplicate_snb_capital_transfer,
 )
 from app.core.models.currency import Currency
@@ -20,6 +21,7 @@ from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.investing.models.broker import Broker
+from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.portfolio_objective import PortfolioObjective
 from app.investing.models.portfolio_strategy import PortfolioStrategy
@@ -117,3 +119,45 @@ def test_known_snb_capital_double_post_is_repaired_once():
     assert reclassify_snb_capital_funding_as_wadaie_income(db) is False
     assert income_line.account.name == "Interest Income"
     assert db.get(BankAccount, 1).current_balance == Decimal("239.00")
+
+
+def test_wadaie_bank_receipts_are_reclassified_as_income_once():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Account.__table__, JournalEntry.__table__, JournalLine.__table__,
+        InvestmentPlatform.__table__, ImportBatch.__table__, ImportedOperation.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    db.add(User(id=1, email="wadaie-income@example.com", full_name="Wadaie Income"))
+    bank_ledger = Account(code=1120, name="Bank Accounts", account_type="ASSET", normal_balance="DEBIT")
+    platform_ledger = Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT")
+    interest_income = Account(code=4410, name="Interest Income", account_type="REVENUE", normal_balance="CREDIT")
+    db.add_all([
+        bank_ledger, platform_ledger, interest_income,
+        InvestmentPlatform(id=1, user_id=1, code="WADAIE", name="Wadaie", name_ar="ودائع", services=[], cash_balance=Decimal("1000")),
+        ImportBatch(id=1, user_id=1, filename="sms.xml", file_size=1, file_type="application/xml"),
+    ])
+    db.flush()
+    for entry_id, amount in ((406, Decimal("252.13")), (407, Decimal("500.00"))):
+        description = f"WADAIE · حوالة مالية صادرة من حساب: **3774 القيمة: SAR {amount}"
+        db.add(JournalEntry(id=entry_id, user_id=1, description=description, transaction_date=datetime(2026, 11, 1, tzinfo=UTC), related_reference="account-transfer:1130:1120"))
+        db.add(ImportedOperation(id=entry_id, batch_id=1, operation_type="Transfer", description=description, amount=amount, currency="SAR", confidence=90, source_text=description, status="CONFIRMED", posting_reference=f"transfer:{entry_id}"))
+        db.flush()
+        db.add_all([
+            JournalLine(journal_entry_id=entry_id, account_id=bank_ledger.id, debit=amount, credit=0),
+            JournalLine(journal_entry_id=entry_id, account_id=platform_ledger.id, debit=0, credit=amount),
+        ])
+    db.commit()
+
+    assert reclassify_wadaie_bank_receipts_as_income(db) is True
+    assert reclassify_wadaie_bank_receipts_as_income(db) is False
+    assert db.get(InvestmentPlatform, 1).cash_balance == Decimal("1752.13")
+    for entry_id in (406, 407):
+        entry = db.get(JournalEntry, entry_id)
+        operation = db.get(ImportedOperation, entry_id)
+        assert entry.related_reference == f"deposit-income:imported:{entry_id}"
+        assert operation.operation_type == "Income"
+        assert operation.manual_operation_type == "Income"
+        assert operation.posting_reference == f"income:{entry_id}"
+        credit_line = next(line for line in db.query(JournalLine).filter(JournalLine.journal_entry_id == entry_id).all() if Decimal(line.credit) > 0)
+        assert credit_line.account.name == "Interest Income"
