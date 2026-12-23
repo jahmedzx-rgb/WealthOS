@@ -37,6 +37,10 @@ export function correctOpeningPortfolioBalance(portfolioId:number,input:{cash_ba
   return apiPatch<{portfolio_id:number;cash_balance:number;journal_entry_id:number}>(`/portfolios/${portfolioId}/opening-balance`,input)
 }
 
+export function recordInKindReward(portfolioId:number,input:{transaction_date:string;source_key:string;description:string;items:Array<{security_id:number;quantity:number;unit_cost:number}>}){
+  return apiPost<{journal_entry_id:number;related_reference:string;portfolio_id:number;reward_value:number;cash_movement:number}>(`/portfolios/${portfolioId}/in-kind-rewards`,input)
+}
+
 export function updatePortfolio(id:number,input:{name:string;portfolio_number?:string;iban?:string;currency_code:string}){return apiPatch<PortfolioLookup>(`/portfolios/${id}`,input)}
 export function removePortfolio(id:number){return apiDelete(`/portfolios/${id}`)}
 

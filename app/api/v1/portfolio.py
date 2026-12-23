@@ -84,6 +84,19 @@ class HistoricalPositionAdjustmentRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=255)
 
 
+class InKindRewardItem(BaseModel):
+    security_id: int = Field(gt=0)
+    quantity: Decimal = Field(gt=0)
+    unit_cost: Decimal = Field(gt=0)
+
+
+class InKindRewardRequest(BaseModel):
+    items: list[InKindRewardItem] = Field(min_length=1, max_length=25)
+    transaction_date: datetime
+    source_key: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    description: str = Field(min_length=3, max_length=255)
+
+
 def _consolidated_summary(db: Session, user_id: int):
     portfolios = PortfolioService(db).list(user_id)
     portfolio_ids = [portfolio.id for portfolio in portfolios]
@@ -264,6 +277,90 @@ def record_historical_position_adjustment(
         "quantity": position.quantity,
         "average_cost": position.average_cost,
         "journal_entry_id": entry.id,
+    }
+
+
+@router.post("/portfolios/{portfolio_id}/in-kind-rewards", status_code=201)
+def record_in_kind_reward(
+    portfolio_id: int,
+    request: InKindRewardRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Record securities awarded without moving brokerage cash."""
+    portfolio = PortfolioService(db).get(portfolio_id, user.id)
+    reference = f"in-kind-reward:{portfolio.id}:{request.source_key}"
+    if db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference == reference,
+    ).first():
+        raise HTTPException(status_code=409, detail="This in-kind reward is already recorded.")
+
+    security_ids = [item.security_id for item in request.items]
+    if len(security_ids) != len(set(security_ids)):
+        raise HTTPException(status_code=422, detail="Each rewarded security may appear only once.")
+    securities = db.query(Security).filter(
+        Security.id.in_(security_ids),
+        Security.is_active.is_(True),
+    ).all()
+    security_by_id = {security.id: security for security in securities}
+    if len(security_by_id) != len(security_ids):
+        raise HTTPException(status_code=404, detail="One or more rewarded securities were not found.")
+    if any(security.currency_code != portfolio.base_currency.code for security in securities):
+        raise HTTPException(status_code=422, detail="Every rewarded security must use the portfolio currency.")
+
+    investment_resolver = InvestmentAccountResolver(db)
+    debit_totals: dict[int, Decimal] = {}
+    total_reward = Decimal("0")
+    result_items = []
+    for item in request.items:
+        security = security_by_id[item.security_id]
+        position = db.query(Position).filter(
+            Position.portfolio_id == portfolio.id,
+            Position.security_id == security.id,
+        ).with_for_update().first()
+        old_quantity = Decimal("0") if position is None else position.quantity
+        old_cost = Decimal("0") if position is None else position.quantity * position.average_cost
+        item_cost = item.quantity * item.unit_cost
+        if position is None:
+            position = Position(portfolio_id=portfolio.id, security_id=security.id)
+            db.add(position)
+        position.quantity = old_quantity + item.quantity
+        position.average_cost = (old_cost + item_cost) / position.quantity
+        MarketPriceService(db).record(security.id, item.unit_cost, request.transaction_date)
+
+        investment_account = investment_resolver.resolve(security)
+        debit_totals[investment_account.id] = debit_totals.get(investment_account.id, Decimal("0")) + item_cost
+        total_reward += item_cost
+        result_items.append({
+            "security_id": security.id,
+            "symbol": security.symbol,
+            "quantity_awarded": item.quantity,
+            "position_quantity": position.quantity,
+            "unit_cost": item.unit_cost,
+        })
+
+    income_account = AccountResolver(db).get_other_income_account()
+    lines = [
+        JournalLineInput(account_id=account_id, debit=amount)
+        for account_id, amount in debit_totals.items()
+    ]
+    lines.append(JournalLineInput(account_id=income_account.id, credit=total_reward))
+    entry = LedgerService(db).post(
+        user_id=user.id,
+        description=request.description.strip(),
+        transaction_date=request.transaction_date,
+        lines=lines,
+        related_reference=reference,
+    )
+    db.commit()
+    return {
+        "journal_entry_id": entry.id,
+        "related_reference": reference,
+        "portfolio_id": portfolio.id,
+        "reward_value": total_reward,
+        "cash_movement": Decimal("0"),
+        "items": result_items,
     }
 
 

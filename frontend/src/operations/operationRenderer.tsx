@@ -26,6 +26,7 @@ const BankOpeningBalanceOperation=lazy(()=>import('./BankOpeningBalanceOperation
 const OpeningPropertyOperation=lazy(()=>import('./OpeningPropertyOperation'))
 const OpeningPortfolioOperation=lazy(()=>import('./OpeningPortfolioOperation'))
 const CreditCardCashAdvanceOperation=lazy(()=>import('./CreditCardCashAdvanceOperation'))
+const InKindRewardOperation=lazy(()=>import('./InKindRewardOperation'))
 
 function IncomeOperationRoute(){
   const location=useLocation()
@@ -44,6 +45,9 @@ export const operationRenderer: OperationRenderer =
     switch (operationId) {
       case 'trade':
         return <TradeOperation />
+
+      case 'in-kind-reward':
+        return <InKindRewardOperation />
 
       case 'add-broker':
         return <AddBrokerOperation />

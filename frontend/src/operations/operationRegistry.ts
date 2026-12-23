@@ -52,6 +52,17 @@ export const operationRegistry: Record<
   string,
   OperationDefinition
 > = {
+  'in-kind-reward': {
+    id: 'in-kind-reward',
+    title: 'In-kind Investment Reward',
+    description: 'Record securities received as a reward without moving brokerage cash.',
+    icon: Gift,
+    route: '/operations/in-kind-reward',
+    category: 'investing',
+    quickAction: false,
+    order: 9.5,
+    status: 'active',
+  },
   trade: {
     id: 'trade',
     title: 'Trade',
