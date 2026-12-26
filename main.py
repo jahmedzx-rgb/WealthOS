@@ -43,7 +43,7 @@ async def lifespan(_app: FastAPI):
         post_confirmed_abyan_us_november_calls,
         post_snb_capital_november_statement,
         prefer_phone_synced_snb_capital_sale_sms,
-        reclassify_snb_capital_funding_as_wadaie_income,
+        restore_statement_matched_snb_capital_transfer,
         reclassify_wadaie_bank_receipts_as_income,
         repair_duplicate_snb_capital_transfer,
     )
@@ -51,7 +51,7 @@ async def lifespan(_app: FastAPI):
     if settings.WEB_MODE:
         with SessionLocal() as db:
             repair_duplicate_snb_capital_transfer(db)
-            reclassify_snb_capital_funding_as_wadaie_income(db)
+            restore_statement_matched_snb_capital_transfer(db)
             reclassify_wadaie_bank_receipts_as_income(db)
             match_snb_capital_november_statement(db)
             backfill_snb_capital_november_sale_sms(db)

@@ -207,130 +207,94 @@ def repair_duplicate_snb_capital_transfer(db: Session) -> bool:
     return True
 
 
-def reclassify_snb_capital_funding_as_wadaie_income(db: Session) -> bool:
-    """Correct imported operation 2580 from an internal transfer to deposit income.
-
-    The brokerage cash already received SAR 100. Only the erroneous debit from the
-    SNB current account is reversed; the brokerage balance is deliberately left
-    unchanged. Exact references, text, accounts, and amounts make this a one-time
-    guarded repair.
-    """
-    interest_income = (
-        db.query(Account)
-        .filter(Account.name == "Interest Income", Account.is_active.is_(True))
+def restore_statement_matched_snb_capital_transfer(db: Session) -> bool:
+    """Restore the Nov 5 funding transfer established by both cash statements."""
+    operation = (
+        db.query(ImportedOperation)
+        .filter(ImportedOperation.id == 2580)
+        .with_for_update()
         .one_or_none()
     )
-    if interest_income is None:
+    if (
+        operation is None
+        or operation.status != "CONFIRMED"
+        or operation.currency != "SAR"
+        or operation.amount != _TRANSFER_AMOUNT
+        or "20261105003252" not in (operation.source_text or "")
+        or not (operation.posting_reference or "").startswith("income:")
+    ):
         return False
 
-    # Repair the intermediate state created by the first production pass, where
-    # legacy chart code 4400 was named Rental Income. Do not touch cash balances
-    # again: the source-bank reversal was already applied by that pass.
-    corrected_entry = (
+    owner_id = operation.batch.user_id
+    entry = (
         db.query(JournalEntry)
         .filter(
-            JournalEntry.description == _WADAIE_INCOME_DESCRIPTION,
+            JournalEntry.user_id == owner_id,
             JournalEntry.related_reference == "deposit-income:imported:2580",
+            JournalEntry.description == _WADAIE_INCOME_DESCRIPTION,
         )
+        .with_for_update()
         .one_or_none()
     )
-    if corrected_entry is not None:
-        corrected_lines = (
-            db.query(JournalLine)
-            .filter(JournalLine.journal_entry_id == corrected_entry.id)
-            .all()
-        )
-        brokerage_line = next(
-            (
-                line for line in corrected_lines
-                if line.account.code == 1130
-                and Decimal(line.debit) == _TRANSFER_AMOUNT
-                and Decimal(line.credit) == 0
-            ),
-            None,
-        )
-        income_line = next(
-            (
-                line for line in corrected_lines
-                if line.account.account_type == "REVENUE"
-                and Decimal(line.debit) == 0
-                and Decimal(line.credit) == _TRANSFER_AMOUNT
-            ),
-            None,
-        )
-        if len(corrected_lines) != 2 or brokerage_line is None or income_line is None:
-            return False
-        if income_line.account_id == interest_income.id:
-            return False
-        income_line.account_id = interest_income.id
-        db.commit()
-        return True
+    if (
+        entry is None
+        or entry.transaction_date.date().isoformat() != "2026-11-05"
+        or operation.posting_reference != f"income:{entry.id}"
+    ):
+        return False
+    if db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == owner_id,
+        JournalEntry.id != entry.id,
+        (JournalEntry.related_reference == "account-transfer:imported:2580")
+        | JournalEntry.description.contains("20261105003252"),
+    ).first() is not None:
+        return False
 
-    # The production entry predates the import-aware reference format and still
-    # carries the generic ledger-to-ledger reference. Identify it by the full SMS
-    # text plus the exact two accounting lines below instead of assuming that a
-    # later repair already rewrote its reference.
-    entries = (
-        db.query(JournalEntry)
-        .filter(
-            JournalEntry.description == _SNB_CAPITAL_TRANSFER_DESCRIPTION,
-            JournalEntry.related_reference.in_(
-                ("account-transfer:1120:1130", "account-transfer:imported:2580")
-            ),
-        )
+    rows = (
+        db.query(JournalLine, Account)
+        .join(Account, JournalLine.account_id == Account.id)
+        .filter(JournalLine.journal_entry_id == entry.id)
         .all()
     )
-    if len(entries) != 1:
+    if len(rows) != 2:
         return False
-    entry = entries[0]
-
-    operation = db.get(ImportedOperation, 2580)
-    if operation is not None and operation.batch.user_id != entry.user_id:
-        return False
-
-    lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).all()
-    bank_line = next(
-        (
-            line for line in lines
-            if line.account.code == 1120
-            and Decimal(line.debit) == 0
-            and Decimal(line.credit) == _TRANSFER_AMOUNT
-        ),
-        None,
-    )
-    brokerage_line = next(
-        (
-            line for line in lines
-            if line.account.code == 1130
-            and Decimal(line.debit) == _TRANSFER_AMOUNT
-            and Decimal(line.credit) == 0
-        ),
-        None,
-    )
-    if len(lines) != 2 or bank_line is None or brokerage_line is None:
-        return False
-
-    bank_candidates = [
-        account
-        for account in db.query(BankAccount).filter(
-            BankAccount.user_id == entry.user_id,
-            BankAccount.bank_name.ilike("%SNB%"),
-        ).all()
-        if _last_four(account.account_identifier_normalized or account.account_identifier) == "2305"
+    brokerage = [
+        line for line, account in rows
+        if account.code == 1130 and line.debit == _TRANSFER_AMOUNT and line.credit == 0
     ]
-    if len(bank_candidates) != 1:
+    income = [
+        line for line, account in rows
+        if account.account_type == "REVENUE" and line.debit == 0 and line.credit == _TRANSFER_AMOUNT
+    ]
+    if len(brokerage) != 1 or len(income) != 1:
         return False
 
-    bank_candidates[0].current_balance = (
-        Decimal(bank_candidates[0].current_balance) + _TRANSFER_AMOUNT
-    )
-    bank_line.account_id = interest_income.id
-    entry.description = _WADAIE_INCOME_DESCRIPTION
-    entry.related_reference = "deposit-income:imported:2580"
-    if operation is not None:
-        operation.operation_type = "Income"
-        operation.description = _WADAIE_INCOME_DESCRIPTION
-        operation.posting_reference = f"income:{entry.id}"
+    bank_ledger = db.query(Account).filter(Account.code == 1120).one_or_none()
+    bank_candidates = [
+        bank for bank in db.query(BankAccount).filter(
+            BankAccount.user_id == owner_id,
+            BankAccount.currency_code == "SAR",
+            BankAccount.bank_name.ilike("%SNB%"),
+        ).with_for_update().all()
+        if _last_four(bank.account_identifier_normalized or bank.account_identifier) == "2305"
+    ]
+    if bank_ledger is None or len(bank_candidates) != 1:
+        return False
+
+    bank_candidates[0].current_balance -= _TRANSFER_AMOUNT
+    income[0].account_id = bank_ledger.id
+    db.add(JournalEntryDescriptionAudit(
+        journal_entry_id=entry.id,
+        user_id=owner_id,
+        previous_description=entry.description,
+        new_description=_SNB_CAPITAL_TRANSFER_DESCRIPTION,
+    ))
+    entry.description = _SNB_CAPITAL_TRANSFER_DESCRIPTION
+    entry.related_reference = "account-transfer:imported:2580"
+    operation.description = _SNB_CAPITAL_TRANSFER_DESCRIPTION
+    operation.operation_type = "Transfer"
+    operation.manual_operation_type = "Transfer"
+    operation.posting_reference = f"transfer:{entry.id}"
     db.commit()
     return True
 

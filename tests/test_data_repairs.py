@@ -14,7 +14,7 @@ from app.core.data_repairs import (
     backfill_snb_capital_november_sale_sms,
     match_snb_capital_november_statement,
     prefer_phone_synced_snb_capital_sale_sms,
-    reclassify_snb_capital_funding_as_wadaie_income,
+    restore_statement_matched_snb_capital_transfer,
     reclassify_wadaie_bank_receipts_as_income,
     repair_duplicate_snb_capital_transfer,
 )
@@ -91,37 +91,35 @@ def test_known_snb_capital_double_post_is_repaired_once():
     assert db.get(Portfolio, 1).cash_balance == Decimal("271.67")
     assert db.get(ImportedOperation, 2580).posting_reference == "transfer:1"
 
-    # Production retained the older generic transfer reference after the
-    # duplicate was removed. The income repair must support that exact state.
-    db.get(JournalEntry, 1).related_reference = "account-transfer:1120:1130"
-    db.commit()
-
-    assert reclassify_snb_capital_funding_as_wadaie_income(db) is True
-    assert reclassify_snb_capital_funding_as_wadaie_income(db) is False
-
+    # Set up the prior production reclassification which credited revenue.
     entry = db.get(JournalEntry, 1)
     operation = db.get(ImportedOperation, 2580)
-    assert entry.description == _WADAIE_INCOME_DESCRIPTION
-    assert entry.related_reference == "deposit-income:imported:2580"
-    assert db.get(BankAccount, 1).current_balance == Decimal("239.00")
+    entry.description = _WADAIE_INCOME_DESCRIPTION
+    entry.related_reference = "deposit-income:imported:2580"
+    operation.operation_type = "Income"
+    operation.posting_reference = "income:1"
+    db.get(BankAccount, 1).current_balance = Decimal("239.00")
+    credit = db.query(JournalLine).filter_by(journal_entry_id=1, credit=100).one()
+    credit.account_id = interest_income.id
+    db.commit()
+
+    assert restore_statement_matched_snb_capital_transfer(db) is True
+    assert restore_statement_matched_snb_capital_transfer(db) is False
+
+    assert db.query(JournalEntry).count() == 1
+    assert entry.description == _SNB_CAPITAL_TRANSFER_DESCRIPTION
+    assert entry.related_reference == "account-transfer:imported:2580"
+    assert db.get(BankAccount, 1).current_balance == Decimal("139.00")
     assert db.get(Portfolio, 1).cash_balance == Decimal("271.67")
-    assert operation.operation_type == "Income"
-    assert operation.posting_reference == "income:1"
+    assert operation.operation_type == "Transfer"
+    assert operation.manual_operation_type == "Transfer"
+    assert operation.posting_reference == "transfer:1"
+    assert db.query(JournalEntryDescriptionAudit).count() == 1
     lines = db.query(JournalLine).filter(JournalLine.journal_entry_id == 1).all()
     assert {(line.account.code, line.debit, line.credit) for line in lines} == {
         (1130, Decimal("100.00"), Decimal("0.00")),
-        (4410, Decimal("0.00"), Decimal("100.00")),
+        (1120, Decimal("0.00"), Decimal("100.00")),
     }
-
-    # Repair the already-reclassified production state if an earlier pass used
-    # legacy code 4400, whose live chart label is Rental Income.
-    income_line = next(line for line in lines if Decimal(line.credit) == Decimal("100.00"))
-    income_line.account_id = rental_income.id
-    db.commit()
-    assert reclassify_snb_capital_funding_as_wadaie_income(db) is True
-    assert reclassify_snb_capital_funding_as_wadaie_income(db) is False
-    assert income_line.account.name == "Interest Income"
-    assert db.get(BankAccount, 1).current_balance == Decimal("239.00")
 
 
 def test_wadaie_bank_receipts_are_reclassified_as_income_once():
