@@ -58,6 +58,7 @@ from app.database.engine import get_db
 from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest
 from app.accounting.services.loan_service import LoanService
 from app.accounting.services.financial_summary_service import FinancialSummaryService
+from app.accounting.services.funds_transfer_service import FundsTransferService
 from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 from app.accounting.services.wealth_analytics_service import WealthAnalyticsService
 from app.accounting.models.account import Account
@@ -98,6 +99,7 @@ from app.accounting.models.bank_card import BankCard
 from app.accounting.schemas.bank_card import BankCardRequest
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.investing.models.distribution_announcement import DistributionAnnouncement
+from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
 from app.core.models.entity import Entity
 from app.investing.services.exchange_rate_service import ExchangeRateService
@@ -1461,9 +1463,11 @@ def break_deposit(deposit_id: int, request: BreakDepositRequest, db: Session = D
 
 @router.post("/deposits/{deposit_id}/settle-maturity")
 def settle_deposit_maturity(deposit_id: int, request: DepositMaturitySettlementRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    deposit = db.query(Deposit).filter(Deposit.id == deposit_id, Deposit.user_id == user.id, Deposit.status.in_(["ACTIVE", "MATURED"])).first()
+    deposit = db.query(Deposit).filter(Deposit.id == deposit_id, Deposit.user_id == user.id, Deposit.status.in_(["ACTIVE", "MATURED"])).with_for_update().first()
     if deposit is None:
         raise HTTPException(status_code=404, detail="Deposit awaiting maturity settlement was not found.")
+    if request.action == "PLATFORM_CASH":
+        return _settle_deposit_to_platform_cash(deposit, request, db, user)
     if deposit.maturity_date is None or request.transaction_date.date() < deposit.maturity_date:
         raise HTTPException(status_code=422, detail="The deposit cannot be settled before its maturity date.")
     if request.action == "PENDING":
@@ -1512,6 +1516,60 @@ def settle_deposit_maturity(deposit_id: int, request: DepositMaturitySettlementR
     deposit.actual_return = income
     db.commit()
     return {"message": "Deposit maturity settled successfully.", "deposit_id": deposit.id, "new_deposit_id": new_deposit.id if new_deposit else None, "principal": principal, "income": income}
+
+
+def _settle_deposit_to_platform_cash(deposit: Deposit, request: DepositMaturitySettlementRequest, db: Session, user: User):
+    posted_date = request.transaction_date.date()
+    if posted_date < deposit.start_date:
+        raise HTTPException(status_code=422, detail="Settlement cannot precede the deposit start date.")
+    if (deposit.maturity_date is None or posted_date < deposit.maturity_date) and request.principal_received is None:
+        raise HTTPException(status_code=422, detail="Enter the confirmed principal for an early repayment.")
+
+    platform = db.query(InvestmentPlatform).filter(
+        InvestmentPlatform.id == request.destination_investment_platform_id,
+        InvestmentPlatform.user_id == user.id,
+        InvestmentPlatform.is_active.is_(True),
+    ).with_for_update().one_or_none()
+    if platform is None:
+        raise HTTPException(status_code=404, detail="The receiving investment platform was not found.")
+    if platform.currency_code != deposit.currency_code or deposit.provider_name.strip().casefold() not in {
+        platform.name.strip().casefold(), platform.name_ar.strip().casefold(), platform.code.strip().casefold(),
+    }:
+        raise HTTPException(status_code=422, detail="Choose the deposit provider's platform in the same currency.")
+
+    principal = request.principal_received if request.principal_received is not None else deposit.current_balance
+    income = request.actual_return
+    if income > Decimal("9999999999999999.99") or income != income.quantize(Decimal("0.01")):
+        raise HTTPException(status_code=422, detail="Enter a supported actual return with at most two decimal places.")
+    receipt_key = f"deposit-platform:{deposit.id}:{platform.id}:{posted_date}:{principal:.2f}"
+    if db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference == f"{receipt_key}:principal-return",
+    ).first():
+        raise HTTPException(status_code=409, detail="This principal repayment has already been recorded.")
+    if principal <= 0 or principal > deposit.current_balance:
+        raise HTTPException(status_code=422, detail="The confirmed principal must be within the remaining deposit balance.")
+
+    codes = {account.code: account.id for account in db.query(Account).filter(Account.code.in_([1130, 1160, 4400]))}
+    service = FundsTransferService(db, user.id)
+    description = f"{platform.name} · {deposit.product_name} · {request.note.strip()}"
+    service.execute(codes[1160], codes[1130], principal, f"Deposit principal returned · {description}"[:255],
+                    request.transaction_date, f"{receipt_key}:principal-return", auto_commit=False)
+    if income:
+        service.execute(codes[4400], codes[1130], income, f"Deposit income · {description}"[:255],
+                        request.transaction_date, f"{receipt_key}:income", auto_commit=False)
+    deposit.current_balance -= principal
+    platform.cash_balance += principal + income
+    deposit.actual_return = (deposit.actual_return or Decimal("0")) + income
+    if deposit.current_balance == 0:
+        deposit.status = "CLOSED"
+        deposit.settled_at = request.transaction_date
+        deposit.settlement_action = request.action
+        deposit.settlement_bank_account_id = None
+    db.commit()
+    return {"message": "Deposit proceeds recorded in platform cash.", "deposit_id": deposit.id,
+            "new_deposit_id": None, "principal": principal, "income": income,
+            "remaining_principal": deposit.current_balance, "status": deposit.status}
 
 
 @router.post("/deposits/{deposit_id}/balance-adjustment")

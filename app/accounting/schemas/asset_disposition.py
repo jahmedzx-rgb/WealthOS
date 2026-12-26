@@ -11,9 +11,11 @@ class BreakDepositRequest(BaseModel):
 
 
 class DepositMaturitySettlementRequest(BaseModel):
-    action: str = Field(pattern="^(PAYOUT_ALL|REINVEST_ALL|REINVEST_PRINCIPAL|PROVIDER_BALANCE|PENDING)$")
+    action: str = Field(pattern="^(PAYOUT_ALL|REINVEST_ALL|REINVEST_PRINCIPAL|PROVIDER_BALANCE|PLATFORM_CASH|PENDING)$")
     destination_bank_account_id: int | None = Field(default=None, gt=0)
-    actual_return: Decimal = Field(default=0, ge=0)
+    destination_investment_platform_id: int | None = Field(default=None, gt=0)
+    principal_received: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
+    actual_return: Decimal = Field(default=Decimal("0.00"), ge=0)
     provider_balance_name: str | None = Field(default=None, min_length=1, max_length=120)
     provider_annual_rate: Decimal | None = Field(default=None, ge=0, le=100)
     provider_standard_rate: Decimal | None = Field(default=None, ge=0, le=100)
@@ -25,6 +27,10 @@ class DepositMaturitySettlementRequest(BaseModel):
     def validate_destination(self):
         if self.action in {"PAYOUT_ALL", "REINVEST_PRINCIPAL"} and self.destination_bank_account_id is None:
             raise ValueError("Select the bank account receiving the maturity proceeds.")
+        if self.action == "PLATFORM_CASH" and (self.destination_investment_platform_id is None or self.destination_bank_account_id is not None):
+            raise ValueError("Select only the investment platform receiving these proceeds.")
+        if self.action != "PLATFORM_CASH" and (self.destination_investment_platform_id is not None or self.principal_received is not None):
+            raise ValueError("Platform and confirmed principal apply to platform cash settlement only.")
         if self.action == "PROVIDER_BALANCE" and (not self.provider_balance_name or self.provider_annual_rate is None or self.provider_standard_rate is None or self.provider_promotional_end_date is None):
             raise ValueError("Enter the provider balance name, promotional rate, standard rate, and promotion end date.")
         return self

@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -14,6 +16,7 @@ from app.accounting.schemas.asset_disposition import DepositMaturitySettlementRe
 from app.accounting.schemas.deposit import DepositReturnReconciliationRequest, DepositWithdrawalRequest
 from app.core.models.user import User
 from app.database.base import Base
+from app.investing.models.investment_platform import InvestmentPlatform
 
 
 def test_maturity_payout_separates_principal_return_from_deposit_income():
@@ -77,3 +80,40 @@ def test_daily_deposit_can_be_closed_with_a_backdated_full_withdrawal():
     entries = db.query(JournalEntry).order_by(JournalEntry.id).all()
     assert [entry.transaction_date for entry in entries] == [reconciled_at.replace(tzinfo=None), closed_at.replace(tzinfo=None), closed_at.replace(tzinfo=None)]
     assert [entry.related_reference for entry in entries] == [f"deposit-return:{deposit.id}", f"deposit-return:{deposit.id}", f"deposit-withdrawal:{deposit.id}"]
+
+
+def test_platform_cash_settlement_preserves_unreturned_principal_and_posts_income_once():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        user = User(id=1, email="platform-settlement@example.com", full_name="Platform Test")
+        platform = InvestmentPlatform(user_id=1, code="TEST", name="Provider", name_ar="مزود", cash_balance=Decimal("15.00"))
+        deposit = Deposit(user_id=1, provider_name="Provider", product_name="Term Deposit", product_type="TERM_DEPOSIT", principal_amount=Decimal("1000.00"), current_balance=Decimal("1000.00"), annual_return_rate=Decimal("4.00"), payout_frequency="AT_MATURITY", payout_schedule=[], start_date=date(2026, 9, 1), maturity_date=date(2026, 10, 1), auto_renew=False, currency_code="SAR", status="ACTIVE")
+        db.add_all([user, platform, deposit] + [
+            Account(code=1130, name="Brokerage Cash", account_type="ASSET", normal_balance="DEBIT"),
+            Account(code=1160, name="Time Deposits", account_type="ASSET", normal_balance="DEBIT"),
+            Account(code=4400, name="Interest Income", account_type="REVENUE", normal_balance="CREDIT"),
+        ])
+        db.commit()
+
+        early = DepositMaturitySettlementRequest(action="PLATFORM_CASH", destination_investment_platform_id=platform.id, principal_received=Decimal("997.00"), transaction_date=datetime(2026, 9, 23, 9, tzinfo=UTC))
+        result = settle_deposit_maturity(deposit.id, early, db, user)
+        assert result["remaining_principal"] == Decimal("3.00")
+        assert deposit.status == "ACTIVE"
+        assert platform.cash_balance == Decimal("1012.00")
+        with pytest.raises(HTTPException, match="already been recorded"):
+            settle_deposit_maturity(deposit.id, early, db, user)
+
+        maturity = DepositMaturitySettlementRequest(action="PLATFORM_CASH", destination_investment_platform_id=platform.id, actual_return=Decimal("4.25"), transaction_date=datetime(2026, 10, 1, 9, tzinfo=UTC))
+        result = settle_deposit_maturity(deposit.id, maturity, db, user)
+        assert result["principal"] == Decimal("3.00")
+        assert deposit.status == "CLOSED"
+        assert deposit.current_balance == 0
+        assert deposit.actual_return == Decimal("4.25")
+        assert platform.cash_balance == Decimal("1019.25")
+        with pytest.raises(HTTPException, match="not found"):
+            settle_deposit_maturity(deposit.id, maturity, db, user)
+        lines = db.query(Account.code, JournalLine.debit, JournalLine.credit).join(JournalLine, JournalLine.account_id == Account.id).all()
+        assert sum(debit - credit for code, debit, credit in lines if code == 1130) == Decimal("1004.25")
+        assert sum(credit - debit for code, debit, credit in lines if code == 1160) == Decimal("1000.00")
+        assert sum(credit - debit for code, debit, credit in lines if code == 4400) == Decimal("4.25")
