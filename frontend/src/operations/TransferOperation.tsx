@@ -44,6 +44,8 @@ export default function TransferOperation() {
   const [bankAccounts,setBankAccounts]=useState<BankAccount[]>([])
   const [fromBankAccountId,setFromBankAccountId]=useState('')
   const [closedSourceLast4,setClosedSourceLast4]=useState('')
+  const [closedDestinationLast4,setClosedDestinationLast4]=useState('')
+  const [statementReference,setStatementReference]=useState('')
   const [toBankAccountId,setToBankAccountId]=useState('')
   const [platforms,setPlatforms]=useState<FinancialPlatform[]>([])
   const [fromBrokerageTarget,setFromBrokerageTarget]=useState('')
@@ -59,6 +61,11 @@ export default function TransferOperation() {
   const submittingRef=useRef(false)
   const prefillApplied=useRef(false)
   const fromClosedAccount = fromAccountCode === 'closed-account'
+  const toClosedAccount = toAccountCode === 'closed-account'
+  const needsStatementReference = (fromClosedAccount || toClosedAccount) && !imported.draft
+  const invalidClosedAccount = (fromClosedAccount && !/^[0-9]{4}$/.test(closedSourceLast4))
+    || (toClosedAccount && !/^[0-9]{4}$/.test(closedDestinationLast4))
+    || (needsStatementReference && !/^[A-Za-z0-9][A-Za-z0-9-]{2,63}$/.test(statementReference.trim()))
   useEffect(()=>{getBankAccounts().then(setBankAccounts).catch(()=>setBankAccounts([]));getFinancialPlatforms().then(setPlatforms).catch(()=>setPlatforms([]))},[])
   useEffect(()=>{
     if(prefillApplied.current||!bankAccounts.length||!imported.draft?.description)return
@@ -92,7 +99,9 @@ export default function TransferOperation() {
       const result=await transfer({
         from_account_code: fromClosedAccount ? 3150 : Number(fromAccountCode),
         closed_source_last4: fromClosedAccount ? closedSourceLast4 : undefined,
-        to_account_code: Number(toAccountCode),
+        to_account_code: toClosedAccount ? 3150 : Number(toAccountCode),
+        closed_destination_last4: toClosedAccount ? closedDestinationLast4 : undefined,
+        statement_reference: needsStatementReference ? statementReference.trim() : undefined,
         from_bank_account_id: fromAccountCode==='1120'?Number(fromBankAccountId):undefined,
         to_bank_account_id: toAccountCode==='1120'?Number(toBankAccountId):undefined,
         from_investment_platform_id: fromAccountCode==='1130'&&fromBrokerageTarget.startsWith('platform:')?Number(fromBrokerageTarget.split(':')[1]):undefined,
@@ -132,7 +141,7 @@ export default function TransferOperation() {
           }}
         >
           <option value="">{t('Select Source Account')}</option>
-          {cashAccounts.map(account=><option value={account.code} key={account.code}>{account.name}</option>)}
+          {cashAccounts.filter(account=>!toClosedAccount||account.code===1120).map(account=><option value={account.code} key={account.code}>{account.name}</option>)}
           <option value="closed-account">{t('From a closed account')}</option>
         </select>
       </div>
@@ -152,11 +161,22 @@ export default function TransferOperation() {
 
         <select
           value={toAccountCode}
-          onChange={(event) =>
+          onChange={(event) => {
             setToAccountCode(event.target.value)
-          }
-        ><option value="">{t('Select Destination Account')}</option>{cashAccounts.filter(account=>account.code===1120||(!fromClosedAccount&&String(account.code)!==fromAccountCode)).map(account=><option value={account.code} key={account.code}>{account.name}</option>)}</select>
+            if (event.target.value === 'closed-account') setFromAccountCode('1120')
+          }}
+        >
+          <option value="">{t('Select Destination Account')}</option>
+          {cashAccounts.filter(account=>account.code===1120||(!fromClosedAccount&&String(account.code)!==fromAccountCode)).map(account=><option value={account.code} key={account.code}>{account.name}</option>)}
+          {!fromClosedAccount&&<option value="closed-account">{t('To a closed account')}</option>}
+        </select>
       </div>
+
+      {toClosedAccount&&<div>
+        <label htmlFor="closed-destination-last4">{t('Last four digits of closed account')}</label>
+        <input id="closed-destination-last4" type="text" inputMode="numeric" required pattern="[0-9]{4}"
+          value={closedDestinationLast4} onChange={event=>setClosedDestinationLast4(normalizeDigits(event.target.value).replace(/\D/g,'').slice(0,4))} />
+      </div>}
 
       {toAccountCode==='1120'&&<div><label>{t('Destination Bank Account')}</label><select value={toBankAccountId} onChange={event=>setToBankAccountId(event.target.value)}><option value="">{t('Select Destination Bank Account')}</option>{bankAccounts.filter(account=>String(account.id)!==fromBankAccountId).map(account=><option value={account.id} key={account.id}>{bankAccountLabel(account,language)}</option>)}</select></div>}
 
@@ -167,7 +187,7 @@ export default function TransferOperation() {
 
         <input
           type="number"
-          step={fromClosedAccount ? '0.01' : undefined}
+          step={fromClosedAccount || toClosedAccount ? '0.01' : undefined}
           value={amount}
           onChange={(event) =>
             setAmount(event.target.value)
@@ -199,8 +219,14 @@ export default function TransferOperation() {
         />
       </div>
 
+      {needsStatementReference&&<div>
+        <label htmlFor="closed-transfer-reference">{t('Bank statement reference')}</label>
+        <input id="closed-transfer-reference" type="text" required maxLength={64}
+          value={statementReference} onChange={event=>setStatementReference(event.target.value)} />
+      </div>}
+
       {(error||portfoliosError)&&<p>{error||portfoliosError}</p>}
-      <button type="submit" disabled={submitting||loading||portfoliosLoading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||(fromClosedAccount&&!/^[0-9]{4}$/.test(closedSourceLast4))||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromBrokerageTarget)||(toAccountCode==='1130'&&!toBrokerageTarget)}>
+      <button type="submit" disabled={submitting||loading||portfoliosLoading||!fromAccountCode||!toAccountCode||!amount||!transactionDate||invalidClosedAccount||(fromAccountCode==='1120'&&!fromBankAccountId)||(toAccountCode==='1120'&&!toBankAccountId)||(fromAccountCode==='1130'&&!fromBrokerageTarget)||(toAccountCode==='1130'&&!toBrokerageTarget)}>
         {t('Transfer')}
       </button>
 

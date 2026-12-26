@@ -30,7 +30,11 @@ class TransferService:
         request: TransferRequest,
     ):
         closed_source = request.closed_source_last4
+        closed_destination = request.closed_destination_last4
+        closed_account_transfer = closed_source is not None or closed_destination is not None
         description = request.description
+        if closed_account_transfer and request.imported_operation_id is None and not request.statement_reference:
+            raise ValueError("أدخل مرجع الحوالة من كشف الحساب.")
         if closed_source is not None:
             if (
                 request.from_account_code != 3150
@@ -41,6 +45,16 @@ class TransferService:
             ):
                 raise ValueError("التحويل من حساب مغلق يتطلب حسابًا بنكيًا مستلمًا ورصيدًا افتتاحيًا كمصدر للتسوية.")
             description = f"Closed account ••••{closed_source} · {description}"[:255]
+        if closed_destination is not None:
+            if (
+                request.from_account_code != 1120
+                or request.to_account_code != 3150
+                or request.to_bank_account_id is not None
+                or request.to_portfolio_id is not None
+                or request.to_investment_platform_id is not None
+            ):
+                raise ValueError("التحويل إلى حساب مغلق يتطلب حسابًا بنكيًا مصدرًا ورصيدًا افتتاحيًا مقابلًا للتسوية.")
+            description = f"To closed account ••••{closed_destination} · {description}"[:255]
 
         related_reference = (
             f"account-transfer:imported:{request.imported_operation_id}"
@@ -48,7 +62,7 @@ class TransferService:
             else f"account-transfer:{request.from_account_code}:{request.to_account_code}"
         )
         if request.imported_operation_id is not None:
-            if closed_source is not None:
+            if closed_account_transfer:
                 operation = (
                     self.db.query(ImportedOperation)
                     .join(ImportBatch)
@@ -67,7 +81,7 @@ class TransferService:
             ).first()
             if existing is not None:
                 return existing
-            if closed_source is not None and operation.status != "PENDING":
+            if closed_account_transfer and operation.status != "PENDING":
                 raise ValueError("العملية المستوردة ليست بانتظار الترحيل.")
 
         from_account = (
@@ -90,11 +104,13 @@ class TransferService:
         if request.from_account_code == 1120:
             if request.from_bank_account_id is None:
                 raise ValueError("اختر الحساب البنكي المصدر.")
-            from_bank = self.db.query(BankAccount).filter(BankAccount.id == request.from_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).first()
+            source = self.db.query(BankAccount).filter(
+                BankAccount.id == request.from_bank_account_id,
+                BankAccount.user_id == self.funds_transfer_service.user_id,
+            )
+            from_bank = (source.with_for_update() if closed_account_transfer else source).first()
             if from_bank is None:
                 raise ValueError("لم يتم العثور على الحساب البنكي المصدر.")
-            if has_insufficient_balance(from_bank.current_balance, request.amount):
-                raise ValueError("لا يحتوي الحساب البنكي المصدر على رصيد كافٍ.")
         if request.to_account_code == 1120:
             if request.to_bank_account_id is None:
                 raise ValueError("اختر الحساب البنكي الوجهة.")
@@ -102,9 +118,22 @@ class TransferService:
                 BankAccount.id == request.to_bank_account_id,
                 BankAccount.user_id == self.funds_transfer_service.user_id,
             )
-            to_bank = (destination.with_for_update() if closed_source is not None else destination).first()
+            to_bank = (destination.with_for_update() if closed_account_transfer else destination).first()
             if to_bank is None:
                 raise ValueError("لم يتم العثور على الحساب البنكي الوجهة.")
+        if closed_account_transfer and request.statement_reference:
+            bank = from_bank or to_bank
+            statement_reference = f"account-transfer:closed-statement:{bank.id}:{request.statement_reference.upper()}"
+            existing = self.db.query(JournalEntry).filter(
+                JournalEntry.user_id == self.funds_transfer_service.user_id,
+                JournalEntry.related_reference == statement_reference,
+            ).first()
+            if existing is not None:
+                return existing
+            if request.imported_operation_id is None:
+                related_reference = statement_reference
+        if from_bank and has_insufficient_balance(from_bank.current_balance, request.amount):
+            raise ValueError("لا يحتوي الحساب البنكي المصدر على رصيد كافٍ.")
         if request.from_investment_platform_id is not None:
             if request.from_account_code != 1130:
                 raise ValueError("يجب أن يستخدم رصيد المنصة حساب نقد الوسطاء والمنصات.")

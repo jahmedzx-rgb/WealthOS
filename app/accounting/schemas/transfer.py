@@ -11,6 +11,8 @@ class TransferRequest(BaseModel):
 
     from_bank_account_id: int | None = Field(default=None, gt=0)
     closed_source_last4: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    closed_destination_last4: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    statement_reference: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{2,63}$")
 
     to_bank_account_id: int | None = Field(default=None, gt=0)
 

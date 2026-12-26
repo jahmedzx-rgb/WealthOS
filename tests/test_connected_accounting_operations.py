@@ -183,6 +183,32 @@ def test_closed_account_transfer_posts_once_without_creating_a_bank_account(monk
     assert next(line for line in lines if line.account_id == opening_equity.id).credit == Decimal("13.75")
 
 
+def test_closed_account_statement_transfers_are_deduplicated_in_both_directions():
+    db = make_db()
+    db.add(Account(code=3150, name="Opening Balance Equity", account_type="EQUITY", normal_balance="CREDIT"))
+    db.commit()
+    service = TransferService(db, 1)
+    date = datetime(2026, 5, 10, 8, tzinfo=UTC)
+    outgoing = TransferRequest(
+        from_account_code=1120, from_bank_account_id=1,
+        to_account_code=3150, closed_destination_last4="5741",
+        statement_reference="BANK-OUT-1", amount=Decimal("10.00"), transaction_date=date,
+    )
+    incoming = TransferRequest(
+        from_account_code=3150, closed_source_last4="5741",
+        to_account_code=1120, to_bank_account_id=1,
+        statement_reference="BANK-IN-2", amount=Decimal("8.85"), transaction_date=date,
+    )
+
+    first = service.execute(outgoing)
+    second = service.execute(incoming)
+    assert service.execute(outgoing).id == first.id
+    assert service.execute(incoming).id == second.id
+    assert db.query(JournalEntry).count() == 2
+    assert db.query(BankAccount).count() == 1
+    assert db.get(BankAccount, 1).current_balance == Decimal("1998.85")
+
+
 def test_historical_replay_can_exceed_source_card_limit(monkeypatch):
     monkeypatch.setenv("HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES", "true")
     db = make_db(); date = datetime(2026, 8, 9, 15, 0, tzinfo=UTC)

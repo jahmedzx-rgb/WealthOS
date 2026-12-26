@@ -985,6 +985,8 @@ const arabic: Record<string, string> = {
   'Select Deposit':'اختر وديعة',
   'Destination Bank Account':'الحساب البنكي المستلم',
   'From a closed account':'من حساب مغلق',
+  'To a closed account':'إلى حساب مغلق',
+  'Bank statement reference':'مرجع الحوالة في كشف الحساب',
   'Last four digits of closed account':'آخر أربعة أرقام من الحساب المغلق',
   'Amount Received':'المبلغ المستلم',
   'Transaction Date':'تاريخ العملية',
