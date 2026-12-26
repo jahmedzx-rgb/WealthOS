@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -7,12 +7,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.accounting.models.account import Account
-from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.card_payment import CardPaymentRequest
 from app.accounting.schemas.journal_entry import JournalEntryLineRequest, JournalEntryRequest
 from app.accounting.services.card_payment_service import CardPaymentService
-from app.api.v1.accounting import credit_card_payment_history
+from app.api.v1.accounting import CreditCardOpeningStatementRequest, confirm_credit_card_opening_statement, credit_card_payment_history
 from app.accounting.services.journal_entry_service import JournalEntryService
 from app.database.base import Base
 from app.accounting.models.credit_card_account import CreditCardAccount
@@ -21,6 +21,7 @@ from app.accounting.application.transfer_service import TransferService
 from app.accounting.schemas.transfer import TransferRequest
 from app.core.models.user import User
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.accounting.models.month_close import MonthClose
 
 
 def make_db():
@@ -128,6 +129,31 @@ def test_manual_journal_commits_and_uses_requested_date():
     assert saved is not None
     assert saved.transaction_date.replace(tzinfo=UTC) == date
     assert db.query(JournalLine).filter(JournalLine.journal_entry_id == entry.id).count() == 2
+
+
+def test_confirm_existing_card_opening_from_statement_preserves_balances_and_entry_id():
+    db = make_db()
+    JournalEntryDescriptionAudit.__table__.create(db.get_bind())
+    MonthClose.__table__.create(db.get_bind())
+    start = datetime(2026, 1, 5, 10, tzinfo=UTC)
+    card = db.get(CreditCardAccount, 1)
+    card.auto_statement_started_at = start
+    card.auto_statement_opening_balance = Decimal("1500.00")
+    entry = JournalEntry(user_id=1, description="رصيد افتتاحي · Visa", transaction_date=start, related_reference="credit-card:1")
+    db.add(entry)
+    db.flush()
+    liability = db.query(Account).filter_by(code=2110).one()
+    db.add(JournalLine(journal_entry_id=entry.id, account_id=liability.id, debit=0, credit=Decimal("1500.00")))
+    db.commit()
+
+    request = CreditCardOpeningStatementRequest(statement_date=date(2026, 1, 10), statement_balance=Decimal("1500.00"))
+    result = confirm_credit_card_opening_statement(1, request, db, db.get(User, 1))
+    assert result == confirm_credit_card_opening_statement(1, request, db, db.get(User, 1))
+    assert result["id"] == entry.id
+    assert entry.transaction_date.date() == date(2026, 1, 10)
+    assert entry.related_reference == "opening-credit-card:1"
+    assert card.current_balance == Decimal("1000.00")
+    assert db.query(JournalEntryDescriptionAudit).count() == 1
 
 
 def test_bank_to_bank_transfer_updates_real_accounts_without_changing_total_cash():

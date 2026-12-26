@@ -81,7 +81,7 @@ from app.accounting.schemas.asset_disposition import BreakDepositRequest, Deposi
 from app.accounting.schemas.deposit import DepositBalanceAdjustmentRequest, DepositRequest, DepositReturnReconciliationRequest, DepositUpdateRequest, DepositWithdrawalRequest
 from fastapi import HTTPException
 from uuid import uuid4
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from copy import deepcopy
 import re
@@ -92,7 +92,7 @@ from app.accounting.schemas.wealth_products import AlternativeInvestmentRequest,
 from app.accounting.services.wealth_product_service import WealthProductService
 from app.accounting.schemas.expense import ExpenseRequest
 from app.accounting.services.expense_service import ExpenseService
-from app.accounting.services.card_statement_service import statement_view, reset_baseline, validate_card_date
+from app.accounting.services.card_statement_service import SAUDI, aware, statement_view, reset_baseline, validate_card_date
 from app.accounting.schemas.month_close import MonthCloseRequest, MonthReopenRequest
 from app.accounting.services.month_close_service import MonthCloseService
 from app.accounting.models.month_close import MonthClose
@@ -129,6 +129,11 @@ class ExpenseCreditCardCorrectionRequest(BaseModel):
 class CreditCardStatementCorrectionRequest(BaseModel):
     issued_statement_balance: Decimal = Field(ge=0)
     statement_cutoff_date: date
+
+
+class CreditCardOpeningStatementRequest(BaseModel):
+    statement_date: date
+    statement_balance: Decimal = Field(gt=0, decimal_places=2, max_digits=18)
 
 
 class CreditCardCashAdvanceRequest(BaseModel):
@@ -1059,6 +1064,63 @@ def update_credit_card(card_id: int, request: CreditCardUpdateRequest, db: Sessi
     db.commit()
     db.refresh(card)
     return {column.name: getattr(card, column.name) for column in card.__table__.columns}
+
+
+@router.patch("/credit-cards/{card_id}/opening-statement")
+def confirm_credit_card_opening_statement(card_id: int, request: CreditCardOpeningStatementRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    card = db.query(CreditCardAccount).filter_by(id=card_id, user_id=user.id, is_active=True).with_for_update().first()
+    if card is None:
+        raise HTTPException(status_code=404, detail="Credit card not found.")
+    opening = db.query(JournalEntry).filter(
+        JournalEntry.user_id == user.id,
+        or_(
+            JournalEntry.related_reference == f"opening-credit-card:{card.id}",
+            (JournalEntry.related_reference == f"credit-card:{card.id}")
+            & JournalEntry.description.startswith("رصيد افتتاحي"),
+        ),
+    ).with_for_update().all()
+    if len(opening) != 1 or not card.auto_statement_started_at:
+        raise HTTPException(status_code=409, detail="There is no single opening entry to confirm for this card.")
+    entry = opening[0]
+    old_day = aware(entry.transaction_date).astimezone(SAUDI).date()
+    statement_end = datetime.combine(request.statement_date, time(23, 59, 59), SAUDI).astimezone(UTC)
+    if request.statement_date < old_day or statement_end > datetime.now(UTC):
+        raise HTTPException(status_code=422, detail="The statement date must be on or after the opening date and already closed.")
+    debt = db.query(func.coalesce(func.sum(JournalLine.credit - JournalLine.debit), 0)).join(Account).filter(
+        JournalLine.journal_entry_id == entry.id, Account.code == 2110,
+    ).scalar()
+    if debt != request.statement_balance or card.auto_statement_opening_balance != request.statement_balance:
+        raise HTTPException(status_code=409, detail="The statement amount differs from the opening balance. Reconcile the difference first.")
+    prefix = "Statement-confirmed opening"
+    if entry.description.startswith(prefix):
+        if old_day == request.statement_date:
+            return {"id": entry.id, "statement_date": request.statement_date, "statement_balance": debt}
+        raise HTTPException(status_code=409, detail="A statement already confirms this opening balance.")
+    closed_period = db.query(MonthClose.id).filter(
+        MonthClose.user_id == user.id, MonthClose.status == "CLOSED",
+        MonthClose.period_start <= request.statement_date, MonthClose.period_end >= old_day,
+    ).first()
+    start = aware(card.auto_statement_started_at)
+    references = [f"credit-card-{kind}:{card.id}" for kind in ("expense", "payment", "adjustment", "cashback")]
+    intervening = db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == user.id, JournalEntry.id != entry.id,
+        or_(JournalEntry.related_reference.in_(references),
+            JournalEntry.related_reference.like(f"credit-card-sadad:{card.id}:%"),
+            JournalEntry.related_reference.like(f"credit-card-sadad:%:{card.id}"),
+            JournalEntry.related_reference.like(f"credit-card-cash-advance:{card.id}:bank:%")),
+        or_(JournalEntry.transaction_date <= statement_end,
+            (JournalEntry.created_at >= start) & (JournalEntry.created_at < statement_end)),
+    ).first()
+    if closed_period or intervening:
+        raise HTTPException(status_code=409, detail="Existing postings or a closed period overlap this opening statement date.")
+    description = f"{prefix} · {card.card_name} •• {card.last4} · {request.statement_date} · prior date {old_day}"
+    db.add(JournalEntryDescriptionAudit(journal_entry_id=entry.id, user_id=user.id, previous_description=entry.description, new_description=description))
+    entry.description = description
+    entry.related_reference = f"opening-credit-card:{card.id}"
+    entry.transaction_date = statement_end
+    card.auto_statement_started_at = statement_end
+    db.commit()
+    return {"id": entry.id, "statement_date": request.statement_date, "statement_balance": debt}
 
 
 @router.patch("/credit-cards/{card_id}/issued-statement")

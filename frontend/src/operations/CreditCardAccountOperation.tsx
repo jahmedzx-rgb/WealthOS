@@ -5,7 +5,7 @@ import DateInput from '../components/DateInput'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import OperationForm from './OperationForm'
-import { adjustCreditCardBalance, createCreditCardAccount, getFinancialSummary, updateCreditCard, type CreditCardAccount } from '../services/accountingService'
+import { adjustCreditCardBalance, confirmCreditCardOpeningStatement, createCreditCardAccount, getFinancialSummary, updateCreditCard, type CreditCardAccount } from '../services/accountingService'
 import { supportedCurrencies, useCurrency } from '../context/CurrencyContext'
 import type { Currency } from '../context/CurrencyContext'
 import { Info } from 'lucide-react'
@@ -36,7 +36,7 @@ return <span className={`credit-card-operation__day-month${disabled?' is-disable
 
 export default function CreditCardAccountOperation() {
   const { baseCurrency, enabledCurrencies, formatMoney } = useCurrency()
-  const { language } = useLanguage()
+  const { language, t } = useLanguage()
   const [searchParams] = useSearchParams()
   const editCardId = searchParams.get('edit')
   const editMode = Boolean(editCardId)
@@ -46,6 +46,8 @@ export default function CreditCardAccountOperation() {
   const [saving, setSaving] = useState(false)
   const [adjusting,setAdjusting]=useState(false)
   const [adjustment,setAdjustment]=useState({corrected_balance:'',adjustment_date:formatWealthDate(new Date()),reason:''})
+  const [confirmingOpening,setConfirmingOpening]=useState(false)
+  const [openingStatement,setOpeningStatement]=useState({date:'',balance:''})
   const limit = Number(form.credit_limit) || 0
   const used = Number(form.used_balance) || 0
   const statementBalance = Number(form.statement_balance) || 0
@@ -110,6 +112,22 @@ export default function CreditCardAccountOperation() {
     catch(error){setStatus(error instanceof Error?error.message:'Unable to adjust the card balance.')}
     finally{setSaving(false)}
   }
+  const saveOpeningStatement = async () => {
+    if (!editCardId || !openingStatement.date || Number(openingStatement.balance) <= 0) return
+    setSaving(true)
+    setStatus('')
+    try {
+      await confirmCreditCardOpeningStatement(Number(editCardId), {
+        statement_date:openingStatement.date, statement_balance:Number(openingStatement.balance),
+      })
+      setConfirmingOpening(false)
+      setStatus(t('Opening balance confirmed from statement.'))
+    } catch(error) {
+      setStatus(error instanceof Error ? error.message : t('Unable to confirm the opening statement.'))
+    } finally {
+      setSaving(false)
+    }
+  }
   if(editMode)return <OperationForm className="credit-card-form" title="Edit Credit Card" onSubmit={(event)=>void submit(event)} preview={<>
     <div className="standard-operation__preview"><span>Current used balance</span><strong>{formatMoney(used,form.currency_code as Currency)}</strong><small>Updated only through posted card transactions</small></div>
     <div className="income-operation__effects"><h4>Card position</h4><p><span>Credit limit</span><strong>{formatMoney(limit,form.currency_code as Currency)}</strong></p><p><span>Available credit</span><strong>{formatMoney(available,form.currency_code as Currency)}</strong></p><p><span>Utilization</span><strong>{formatDisplayPercent(utilization,1,language)}</strong></p></div>
@@ -137,9 +155,17 @@ export default function CreditCardAccountOperation() {
         <label><span>Annual Fee</span><AmountInput type="number" min="0" step="0.01" value={form.annual_fee} disabled={form.is_fee_free} onChange={(e)=>update('annual_fee',e.target.value)} /></label>
         <label><span>Fee Renewal Date</span><DayMonthInput value={form.fee_renewal_date} disabled={form.is_fee_free} onChange={(value)=>update('fee_renewal_date',value)} /></label>
       </aside>
-      <div className="credit-card-operation__balance-tools"><button className="credit-card-operation__adjust" type="button" onClick={()=>{setAdjusting(current=>!current);setAdjustment(current=>({...current,corrected_balance:form.used_balance}))}}>Adjust Balance</button><FieldInfo label="About balance adjustments" text="Use this only to correct a mismatch with the bank statement. Frequent adjustments create accounting corrections and can reduce the reliability of your financial history." /></div>
+      <div className="credit-card-operation__balance-tools"><button className="credit-card-operation__adjust" type="button" onClick={()=>{setAdjusting(current=>!current);setAdjustment(current=>({...current,corrected_balance:form.used_balance}))}}>Adjust Balance</button><FieldInfo label="About balance adjustments" text="Use this only to correct a mismatch with the bank statement. Frequent adjustments create accounting corrections and can reduce the reliability of your financial history." /><button className="credit-card-operation__adjust" type="button" onClick={()=>setConfirmingOpening(current=>!current)}>{t('Confirm opening from statement')}</button></div>
     </div>
     {adjusting?<section className="credit-card-operation__adjustment"><header><strong>Balance Adjustment</strong><small>Posts an accounting correction to this card.</small></header><div><label><span>Corrected Balance</span><AmountInput type="number" min="0" max={limit} step="0.01" value={adjustment.corrected_balance} onChange={(e)=>setAdjustment(current=>({...current,corrected_balance:e.target.value}))}/></label><label><span>Adjustment Date</span><input inputMode="numeric" maxLength={10} placeholder="DD/MM/YYYY" value={adjustment.adjustment_date} onChange={(e)=>setAdjustment(current=>({...current,adjustment_date:normalizeWealthDateInput(e.target.value)}))}/></label><label><span>Reason</span><input value={adjustment.reason} maxLength={240} placeholder="Why is this correction needed?" onChange={(e)=>setAdjustment(current=>({...current,reason:e.target.value}))}/></label></div><footer><button type="button" onClick={()=>setAdjusting(false)}>Cancel</button><button type="button" disabled={saving} onClick={()=>void saveAdjustment()}>{saving?'Posting…':'Post Adjustment'}</button></footer></section>:null}
+    {confirmingOpening&&<section className="credit-card-operation__adjustment">
+      <header><strong>{t('Confirm opening from statement')}</strong></header>
+      <div>
+        <label><span>{t('Opening statement date')}</span><DateInput value={openingStatement.date} onChange={event=>setOpeningStatement(current=>({...current,date:event.target.value}))}/></label>
+        <label><span>{t('Opening statement balance')}</span><AmountInput type="number" min="0.01" step="0.01" value={openingStatement.balance} onChange={event=>setOpeningStatement(current=>({...current,balance:event.target.value}))}/></label>
+      </div>
+      <footer><button type="button" onClick={()=>setConfirmingOpening(false)}>{t('Cancel')}</button><button type="button" disabled={saving||!openingStatement.date||Number(openingStatement.balance)<=0} onClick={()=>void saveOpeningStatement()}>{t('Save opening statement')}</button></footer>
+    </section>}
     <div className="income-operation__actions"><span className={status==='Card balance adjusted and the accounting correction was posted.'?'is-success':undefined}>{status||'Balance changes remain protected and follow posted transactions.'}</span><button type="submit" disabled={saving||!cards.length}>{saving?'Saving…':'Save Changes'}</button></div>
   </OperationForm>
   return <OperationForm className="credit-card-form" title="Credit card details" onSubmit={(event)=>void submit(event)} preview={<>
