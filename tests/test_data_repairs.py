@@ -97,7 +97,8 @@ def test_known_snb_capital_double_post_is_repaired_once():
     entry.description = _WADAIE_INCOME_DESCRIPTION
     entry.related_reference = "deposit-income:imported:2580"
     operation.operation_type = "Income"
-    operation.posting_reference = "income:1"
+    operation.posting_reference = "journal:1"
+    operation.source_text = ""
     db.get(BankAccount, 1).current_balance = Decimal("239.00")
     credit = db.query(JournalLine).filter_by(journal_entry_id=1, credit=100).one()
     credit.account_id = interest_income.id

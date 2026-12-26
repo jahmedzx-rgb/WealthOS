@@ -209,38 +209,21 @@ def repair_duplicate_snb_capital_transfer(db: Session) -> bool:
 
 def restore_statement_matched_snb_capital_transfer(db: Session) -> bool:
     """Restore the Nov 5 funding transfer established by both cash statements."""
-    operation = (
-        db.query(ImportedOperation)
-        .filter(ImportedOperation.id == 2580)
-        .with_for_update()
-        .one_or_none()
-    )
-    if (
-        operation is None
-        or operation.status != "CONFIRMED"
-        or operation.currency != "SAR"
-        or operation.amount != _TRANSFER_AMOUNT
-        or "20261105003252" not in (operation.source_text or "")
-        or not (operation.posting_reference or "").startswith("income:")
-    ):
-        return False
-
-    owner_id = operation.batch.user_id
     entry = (
         db.query(JournalEntry)
         .filter(
-            JournalEntry.user_id == owner_id,
             JournalEntry.related_reference == "deposit-income:imported:2580",
             JournalEntry.description == _WADAIE_INCOME_DESCRIPTION,
         )
         .with_for_update()
         .one_or_none()
     )
-    if (
-        entry is None
-        or entry.transaction_date.date().isoformat() != "2026-11-05"
-        or operation.posting_reference != f"income:{entry.id}"
-    ):
+    if entry is None or entry.transaction_date.date().isoformat() != "2026-11-05":
+        return False
+
+    owner_id = entry.user_id
+    operation = db.get(ImportedOperation, 2580, with_for_update=True)
+    if operation is not None and operation.batch.user_id != owner_id:
         return False
     if db.query(JournalEntry.id).filter(
         JournalEntry.user_id == owner_id,
@@ -291,10 +274,11 @@ def restore_statement_matched_snb_capital_transfer(db: Session) -> bool:
     ))
     entry.description = _SNB_CAPITAL_TRANSFER_DESCRIPTION
     entry.related_reference = "account-transfer:imported:2580"
-    operation.description = _SNB_CAPITAL_TRANSFER_DESCRIPTION
-    operation.operation_type = "Transfer"
-    operation.manual_operation_type = "Transfer"
-    operation.posting_reference = f"transfer:{entry.id}"
+    if operation is not None:
+        operation.description = _SNB_CAPITAL_TRANSFER_DESCRIPTION
+        operation.operation_type = "Transfer"
+        operation.manual_operation_type = "Transfer"
+        operation.posting_reference = f"transfer:{entry.id}"
     db.commit()
     return True
 
