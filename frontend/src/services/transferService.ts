@@ -4,6 +4,7 @@ type TransferRequest = {
   from_account_code: number
   to_account_code: number
   from_bank_account_id?: number
+  closed_source_last4?: string
   to_bank_account_id?: number
   from_investment_platform_id?: number
   to_investment_platform_id?: number

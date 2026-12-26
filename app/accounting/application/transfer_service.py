@@ -14,6 +14,7 @@ from app.accounting.models import BankAccount, JournalEntry, JournalLine
 from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.services.portfolio_service import PortfolioService
 from app.core.balance_policy import has_insufficient_balance
+from app.document_imports.models import ImportBatch, ImportedOperation
 
 
 class TransferService:
@@ -28,18 +29,46 @@ class TransferService:
         self,
         request: TransferRequest,
     ):
+        closed_source = request.closed_source_last4
+        description = request.description
+        if closed_source is not None:
+            if (
+                request.from_account_code != 3150
+                or request.to_account_code != 1120
+                or request.from_bank_account_id is not None
+                or request.from_portfolio_id is not None
+                or request.from_investment_platform_id is not None
+            ):
+                raise ValueError("التحويل من حساب مغلق يتطلب حسابًا بنكيًا مستلمًا ورصيدًا افتتاحيًا كمصدر للتسوية.")
+            description = f"Closed account ••••{closed_source} · {description}"[:255]
+
         related_reference = (
             f"account-transfer:imported:{request.imported_operation_id}"
             if request.imported_operation_id is not None
             else f"account-transfer:{request.from_account_code}:{request.to_account_code}"
         )
         if request.imported_operation_id is not None:
+            if closed_source is not None:
+                operation = (
+                    self.db.query(ImportedOperation)
+                    .join(ImportBatch)
+                    .filter(
+                        ImportedOperation.id == request.imported_operation_id,
+                        ImportBatch.user_id == self.funds_transfer_service.user_id,
+                    )
+                    .with_for_update(of=ImportedOperation)
+                    .first()
+                )
+                if operation is None:
+                    raise ValueError("لم يتم العثور على العملية المستوردة.")
             existing = self.db.query(JournalEntry).filter(
                 JournalEntry.user_id == self.funds_transfer_service.user_id,
                 JournalEntry.related_reference == related_reference,
             ).first()
             if existing is not None:
                 return existing
+            if closed_source is not None and operation.status != "PENDING":
+                raise ValueError("العملية المستوردة ليست بانتظار الترحيل.")
 
         from_account = (
             self.account_resolver.get_by_code(
@@ -69,7 +98,11 @@ class TransferService:
         if request.to_account_code == 1120:
             if request.to_bank_account_id is None:
                 raise ValueError("اختر الحساب البنكي الوجهة.")
-            to_bank = self.db.query(BankAccount).filter(BankAccount.id == request.to_bank_account_id, BankAccount.user_id == self.funds_transfer_service.user_id).first()
+            destination = self.db.query(BankAccount).filter(
+                BankAccount.id == request.to_bank_account_id,
+                BankAccount.user_id == self.funds_transfer_service.user_id,
+            )
+            to_bank = (destination.with_for_update() if closed_source is not None else destination).first()
             if to_bank is None:
                 raise ValueError("لم يتم العثور على الحساب البنكي الوجهة.")
         if request.from_investment_platform_id is not None:
@@ -129,7 +162,7 @@ class TransferService:
                 raise ValueError("يجب أن يختلف الحساب البنكي المصدر عن الوجهة.")
             if from_bank.currency_code != to_bank.currency_code:
                 raise ValueError("تتطلب التحويلات البنكية المباشرة تطابق العملات.")
-        if request.from_account_code != 1120 and from_platform is None and from_portfolio is None:
+        if closed_source is None and request.from_account_code != 1120 and from_platform is None and from_portfolio is None:
             available = self.db.query(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0)).join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id).filter(JournalEntry.user_id == self.funds_transfer_service.user_id, JournalLine.account_id == from_account.id).scalar()
             if has_insufficient_balance(available, request.amount):
                 raise ValueError("لا يحتوي الحساب المصدر على رصيد كافٍ.")
@@ -138,7 +171,7 @@ class TransferService:
             from_account_id=from_account.id,
             to_account_id=to_account.id,
             amount=request.amount,
-            description=request.description,
+            description=description,
             transaction_date=request.transaction_date,
             related_reference=related_reference,
             auto_commit=False,

@@ -20,11 +20,12 @@ from app.accounting.models.bank_account import BankAccount
 from app.accounting.application.transfer_service import TransferService
 from app.accounting.schemas.transfer import TransferRequest
 from app.core.models.user import User
+from app.document_imports.models import ImportBatch, ImportedOperation
 
 
 def make_db():
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, Account.__table__, JournalEntry.__table__, JournalLine.__table__, CreditCardAccount.__table__, BankAccount.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, Account.__table__, JournalEntry.__table__, JournalLine.__table__, CreditCardAccount.__table__, BankAccount.__table__, ImportBatch.__table__, ImportedOperation.__table__])
     db = sessionmaker(bind=engine)()
     db.add_all([
         Account(code=1120, name="Bank Accounts", account_type="ASSET", normal_balance="DEBIT"),
@@ -150,6 +151,36 @@ def test_historical_replay_can_overdraw_bank_account(monkeypatch):
     db.expire_all()
     assert db.get(BankAccount,1).current_balance == Decimal("-200")
     assert db.get(BankAccount,2).current_balance == Decimal("200")
+
+
+def test_closed_account_transfer_posts_once_without_creating_a_bank_account(monkeypatch):
+    monkeypatch.setenv("HISTORICAL_REPLAY_ALLOW_NEGATIVE_BALANCES", "false")
+    db = make_db()
+    opening_equity = Account(code=3150, name="Opening Balance Equity", account_type="EQUITY", normal_balance="CREDIT")
+    batch = ImportBatch(user_id=1, filename="bank.sms.xml", file_size=100)
+    operation = ImportedOperation(batch=batch, operation_type="Transfer", description="Internal transfer", source_text="Transfer SAR 13.75", confidence=100)
+    db.add_all([opening_equity, operation])
+    db.commit()
+
+    request = TransferRequest(
+        from_account_code=3150,
+        closed_source_last4="5741",
+        to_account_code=1120,
+        to_bank_account_id=1,
+        imported_operation_id=operation.id,
+        amount=Decimal("13.75"),
+        transaction_date=datetime(2026, 11, 25, 8, tzinfo=UTC),
+        description="Internal transfer",
+    )
+    service = TransferService(db, 1)
+    entry = service.execute(request)
+    assert service.execute(request).id == entry.id
+    assert entry.related_reference == f"account-transfer:imported:{operation.id}"
+    assert "5741" in entry.description
+    assert db.get(BankAccount, 1).current_balance == Decimal("2013.75")
+    assert db.query(BankAccount).count() == 1
+    lines = db.query(JournalLine).filter_by(journal_entry_id=entry.id).all()
+    assert next(line for line in lines if line.account_id == opening_equity.id).credit == Decimal("13.75")
 
 
 def test_historical_replay_can_exceed_source_card_limit(monkeypatch):

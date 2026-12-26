@@ -984,6 +984,8 @@ const arabic: Record<string, string> = {
   'Closes the deposit and returns the actual settlement to the selected bank account.':'يغلق الوديعة ويعيد مبلغ التسوية الفعلي إلى الحساب البنكي المحدد.',
   'Select Deposit':'اختر وديعة',
   'Destination Bank Account':'الحساب البنكي المستلم',
+  'From a closed account':'من حساب مغلق',
+  'Last four digits of closed account':'آخر أربعة أرقام من الحساب المغلق',
   'Amount Received':'المبلغ المستلم',
   'Transaction Date':'تاريخ العملية',
   'Post Break Deposit':'ترحيل فك الوديعة',

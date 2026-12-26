@@ -10,6 +10,7 @@ class TransferRequest(BaseModel):
     to_account_code: int = Field(..., gt=0)
 
     from_bank_account_id: int | None = Field(default=None, gt=0)
+    closed_source_last4: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
 
     to_bank_account_id: int | None = Field(default=None, gt=0)
 
