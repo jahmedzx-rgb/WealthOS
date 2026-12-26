@@ -37,6 +37,7 @@ _configure_utf8_console()
 async def lifespan(_app: FastAPI):
     from app.investing.services.distribution_sync_scheduler import distribution_sync_loop
     from app.investing.services.month_end_snapshot_scheduler import month_end_snapshot_loop
+    from app.core.wadaie_queue_reconciliation import reconcile_statement_verified_wadaie_queue
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -58,6 +59,7 @@ async def lifespan(_app: FastAPI):
             prefer_phone_synced_snb_capital_sale_sms(db)
             post_snb_capital_november_statement(db)
             post_confirmed_abyan_us_november_calls(db)
+            reconcile_statement_verified_wadaie_queue(db)
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
