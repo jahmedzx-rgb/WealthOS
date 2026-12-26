@@ -840,6 +840,14 @@ def build_accounts() -> list[Account]:
             allow_posting=True,
         ),
         Account(
+            code=5940,
+            name="House Maid Expense",
+            account_type="EXPENSE",
+            normal_balance="DEBIT",
+            is_header=False,
+            allow_posting=True,
+        ),
+        Account(
             code=5990,
             name="Miscellaneous Expenses",
             account_type="EXPENSE",

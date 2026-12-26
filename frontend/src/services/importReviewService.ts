@@ -1,6 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from './api'
 
-export type SavedImportOperation = { id:number; operation_reference:string; operation_type:string; manual_operation_type:string|null; description:string; amount:number|null; currency:string|null; transaction_date:string|null; card_last4:string|null; confidence:number; source_text:string; status:string; matched_entity_type:string|null; matched_entity_id:number|null; posting_reference:string|null; posted_at:string|null }
+export type SavedImportOperation = { id:number; operation_reference:string; operation_type:string; expense_category?:'HOUSE_MAID'|null; manual_operation_type:string|null; description:string; amount:number|null; currency:string|null; transaction_date:string|null; card_last4:string|null; confidence:number; source_text:string; status:string; matched_entity_type:string|null; matched_entity_id:number|null; posting_reference:string|null; posted_at:string|null }
 export type SavedImportBatch = { id:number; filename:string; file_size:number; file_type:string; status:string; created_at:string; next_reminder_at:string; reminder_due:boolean; operations:SavedImportOperation[] }
 export type PendingReviewItem = SavedImportOperation&{filename:string;batch_id:number}
 export type PendingReviewBatch = {id:number;filename:string;pending_count:number}

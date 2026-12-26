@@ -10,6 +10,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.database.engine import get_db
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.document_imports.classification_feedback import operation_feedback_key
+from app.document_imports.expense_feedback import (
+    HOUSE_MAID_CATEGORY,
+    described_d360_transfer_key,
+    learned_house_maid_transfers,
+)
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation, ImportedOperationTypeUpdate
 from app.api.v1.account import current_user
 from app.core.models.user import User
@@ -340,9 +345,18 @@ def pending_operations_page(
         .all()
     )
     fields_detected = pending.filter(complete_evidence).count()
+    house_maid_keys = learned_house_maid_transfers(db, user.id) if items else set()
     return {
         "items": [
-            {**serialize_operation(item), "filename": item.batch.filename, "batch_id": item.batch_id}
+            {
+                **serialize_operation(item),
+                "filename": item.batch.filename,
+                "batch_id": item.batch_id,
+                "expense_category": HOUSE_MAID_CATEGORY
+                if item.operation_type == "Expense"
+                and described_d360_transfer_key(item.description or "") in house_maid_keys
+                else None,
+            }
             for item in items
         ],
         "batches": [

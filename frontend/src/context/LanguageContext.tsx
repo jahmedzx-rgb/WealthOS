@@ -1748,6 +1748,7 @@ const arabic: Record<string, string> = {
   'Other Current Liabilities':'التزامات متداولة أخرى',
   'Other Education Expenses':'مصروفات تعليم أخرى',
   'Other Expenses':'مصروفات أخرى',
+  'House Maid Expense':'مصروف العاملة المنزلية',
   'Other Finance Costs':'تكاليف تمويل أخرى',
   'Other Fixed Assets':'أصول ثابتة أخرى',
   'Other Healthcare Expenses':'مصروفات رعاية صحية أخرى',

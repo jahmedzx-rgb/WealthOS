@@ -18,6 +18,11 @@ from app.database.engine import get_db
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationInput
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.document_imports.classification_feedback import classification_feedback_key, learned_operation_type
+from app.document_imports.expense_feedback import (
+    d360_outgoing_transfer_key,
+    described_d360_transfer_key,
+    learned_house_maid_transfers,
+)
 from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.schemas.journal import JournalLineInput
@@ -181,6 +186,9 @@ def _feedback_aware_operation_type(
     owned_account_suffixes: set[str],
 ) -> tuple[str, str]:
     key = classification_feedback_key(sender, body)
+    payment_key = d360_outgoing_transfer_key(sender, body)
+    if payment_key is not None and payment_key in learned_house_maid_transfers(db, user_id):
+        return "Expense", key
     learned = learned_operation_type(db, user_id, key)
     return learned or _owner_aware_operation_type(parsed_type, body, owned_account_suffixes), key
 
@@ -627,21 +635,23 @@ def reclassify_pending_outgoing_transfers(
 
     candidates = query.order_by(ImportedOperation.id).all()
     rows = []
+    house_maid_keys = learned_house_maid_transfers(db, user.id)
     for operation in candidates:
         transaction_day = operation_day(operation.transaction_date)
         # Legacy phone imports used several date envelopes. An unparseable
         # date must not prevent a pending transfer from receiving the current
         # ownership rules; the operation remains a draft for human review.
-        if transaction_day is not None and transaction_day < since:
+        is_house_maid = described_d360_transfer_key(operation.description or "") in house_maid_keys
+        if transaction_day is not None and transaction_day < since and not is_house_maid:
             continue
         if until is not None and transaction_day is not None and transaction_day > until:
             continue
-        rows.append(operation)
+        rows.append((operation, is_house_maid))
         if len(rows) >= limit:
             break
     owned_suffixes = _owned_account_suffixes(db, user.id)
     changed_ids = []
-    for operation in rows:
+    for operation, is_house_maid in rows:
         evidence = (operation.source_text or "").split(" | ", 3)
         # The normalized description is the durable message text shown in the
         # review queue. Historical source_text envelopes changed shape across
@@ -649,7 +659,9 @@ def reclassify_pending_outgoing_transfers(
         # the envelope instead of the financial message itself.
         description_body = (operation.description or "").split(" · ", 1)[-1].strip()
         body = description_body or (evidence[3] if len(evidence) == 4 else operation.source_text or "")
-        revised = _owner_aware_operation_type(operation.operation_type, body, owned_suffixes)
+        revised = "Expense" if is_house_maid else _owner_aware_operation_type(
+            operation.operation_type, body, owned_suffixes,
+        )
         if revised != operation.operation_type:
             operation.operation_type = revised
             changed_ids.append(operation.id)

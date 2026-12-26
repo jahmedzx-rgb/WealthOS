@@ -919,6 +919,15 @@
       "is_active": true
     },
     {
+      "code": 5940,
+      "name": "House Maid Expense",
+      "account_type": "EXPENSE",
+      "normal_balance": "DEBIT",
+      "is_header": false,
+      "allow_posting": true,
+      "is_active": true
+    },
+    {
       "code": 5990,
       "name": "Miscellaneous Expenses",
       "account_type": "EXPENSE",
