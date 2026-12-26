@@ -84,6 +84,7 @@ from uuid import uuid4
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from copy import deepcopy
+import re
 from app.accounting.services.reporting_service import ReportingService
 from app.accounting.models.alternative_investment import AlternativeInvestment
 from app.accounting.models.saving_circle import SavingCircle
@@ -664,6 +665,76 @@ class JournalEntryDescriptionUpdate(BaseModel):
 
 class JournalEntryExpenseAccountUpdate(BaseModel):
     expense_account_code: int = Field(gt=0)
+
+
+class TransferBankSourceCorrection(BaseModel):
+    previous_bank_account_id: int = Field(gt=0)
+    corrected_bank_account_id: int = Field(gt=0)
+    statement_reference: str = Field(min_length=3, max_length=100)
+
+
+_BANK_SOURCE_CORRECTION = "Transfer bank source corrected · "
+
+
+@router.patch("/journal-entries/{entry_id}/transfer-bank-source")
+def correct_transfer_bank_source(entry_id: int, request: TransferBankSourceCorrection, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    entry = db.query(JournalEntry).filter(
+        JournalEntry.id == entry_id, JournalEntry.user_id == user.id,
+    ).with_for_update().one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Transaction was not found.")
+    reference = entry.related_reference or ""
+    source = re.fullmatch(r"account-transfer:imported:(\d+)", reference)
+    if source is None:
+        raise HTTPException(status_code=422, detail="Select a posted transfer from the review queue.")
+    operation = db.query(ImportedOperation).join(ImportBatch).filter(
+        ImportBatch.user_id == user.id, ImportedOperation.id == int(source[1]),
+        ImportedOperation.status == "CONFIRMED", ImportedOperation.operation_type == "Transfer",
+        ImportedOperation.posting_reference.startswith("transfer:"),
+    ).one_or_none()
+    if operation is None or operation.amount is None or not operation.currency:
+        raise HTTPException(status_code=422, detail="The original transfer confirmation could not be verified.")
+
+    amount = abs(operation.amount)
+    lines = db.query(Account.code, JournalLine.debit, JournalLine.credit).join(
+        Account, Account.id == JournalLine.account_id,
+    ).filter(JournalLine.journal_entry_id == entry.id).all()
+    if amount <= 0 or sorted(tuple(line) for line in lines) != [(1120, Decimal("0"), amount), (1130, amount, Decimal("0"))]:
+        raise HTTPException(status_code=422, detail="Only the bank source of a bank-to-investment-cash transfer can be corrected here.")
+    if db.query(JournalEntryDescriptionAudit.id).filter(
+        JournalEntryDescriptionAudit.user_id == user.id,
+        JournalEntryDescriptionAudit.journal_entry_id == entry.id,
+        JournalEntryDescriptionAudit.new_description.startswith(_BANK_SOURCE_CORRECTION),
+    ).first():
+        raise HTTPException(status_code=409, detail="The bank source of this transfer has already been corrected.")
+
+    bank_ids = {request.previous_bank_account_id, request.corrected_bank_account_id}
+    statement_reference = request.statement_reference.strip()
+    if len(bank_ids) != 2 or len(statement_reference) < 3:
+        raise HTTPException(status_code=422, detail="Select two different bank accounts and enter a statement reference.")
+    banks = {account.id: account for account in db.query(BankAccount).filter(
+        BankAccount.user_id == user.id, BankAccount.id.in_(bank_ids),
+    ).order_by(BankAccount.id).with_for_update().all()}
+    if set(banks) != bank_ids or any(bank.currency_code != operation.currency.upper() for bank in banks.values()):
+        raise HTTPException(status_code=422, detail="Use your own bank accounts in the same currency as the original transfer.")
+    previous = banks[request.previous_bank_account_id]
+    corrected = banks[request.corrected_bank_account_id]
+    if has_insufficient_balance(corrected.current_balance, amount):
+        raise HTTPException(status_code=422, detail="The corrected bank account has insufficient balance.")
+
+    previous.current_balance += amount
+    corrected.current_balance -= amount
+    description = (
+        f"{_BANK_SOURCE_CORRECTION}{mask_bank_account_identifier(previous.account_identifier)} → "
+        f"{mask_bank_account_identifier(corrected.account_identifier)} · {statement_reference} · {entry.description}"
+    )[:255]
+    db.add(JournalEntryDescriptionAudit(
+        journal_entry_id=entry.id, user_id=user.id, previous_description=entry.description, new_description=description,
+    ))
+    entry.description = description
+    db.commit()
+    return {"id": entry.id, "description": description, "amount": amount,
+            "previous_bank_balance": previous.current_balance, "corrected_bank_balance": corrected.current_balance}
 
 
 @router.patch("/journal-entries/{entry_id}/expense-account")
