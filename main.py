@@ -44,6 +44,7 @@ async def lifespan(_app: FastAPI):
     )
     from app.core.wadaie_queue_reconciliation import reconcile_statement_verified_wadaie_queue
     from app.core.jazira_statement_reconciliation import reconcile_jazira_statement
+    from app.core.d360_statement_reconciliation import reconcile_d360_statement_drafts
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -87,6 +88,15 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 db.rollback()
                 logging.getLogger("uvicorn.error").exception("Aljazira statement reconciliation rolled back")
+            try:
+                d360_entries = reconcile_d360_statement_drafts(db)
+                if d360_entries:
+                    logging.getLogger("uvicorn.error").info(
+                        "D360 statement reconciliation committed: %d journals", len(d360_entries),
+                    )
+            except Exception:
+                db.rollback()
+                logging.getLogger("uvicorn.error").exception("D360 statement reconciliation rolled back")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
