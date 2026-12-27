@@ -679,6 +679,55 @@ class TransferBankSourceCorrection(BaseModel):
 
 
 _BANK_SOURCE_CORRECTION = "Transfer bank source corrected · "
+_CARD_CASH_PAIR_CORRECTION = "Card cash pair bank corrected · "
+
+
+class CardCashPairBankCorrection(TransferBankSourceCorrection):
+    repayment_entry_id: int = Field(gt=0)
+
+
+@router.patch("/journal-entries/{entry_id}/card-cash-pair-bank")
+def correct_card_cash_pair_bank(entry_id: int, request: CardCashPairBankCorrection, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    entries = {entry.id: entry for entry in db.query(JournalEntry).filter(
+        JournalEntry.user_id == user.id, JournalEntry.id.in_([entry_id, request.repayment_entry_id]),
+    ).order_by(JournalEntry.id).with_for_update().all()}
+    advance, repayment = entries.get(entry_id), entries.get(request.repayment_entry_id)
+    ref = re.fullmatch(r"credit-card-cash-advance:(\d+):bank:(\d+)", (advance.related_reference or "") if advance else "")
+    if not ref or repayment is None or repayment.related_reference != f"credit-card-payment:{ref[1]}":
+        raise HTTPException(status_code=422, detail="Select an existing cash advance and repayment of the same card.")
+    if advance.description.startswith(_CARD_CASH_PAIR_CORRECTION) or int(ref[2]) != request.previous_bank_account_id:
+        raise HTTPException(status_code=409, detail="The cash advance bank has already changed.")
+    if aware(advance.transaction_date).astimezone(SAUDI).date() != aware(repayment.transaction_date).astimezone(SAUDI).date():
+        raise HTTPException(status_code=422, detail="Both movements must be on the same statement day.")
+    banks = {bank.id: bank for bank in db.query(BankAccount).filter(
+        BankAccount.user_id == user.id, BankAccount.id.in_([request.previous_bank_account_id, request.corrected_bank_account_id]),
+    ).order_by(BankAccount.id).with_for_update().all()}
+    if len(banks) != 2 or len({bank.currency_code for bank in banks.values()}) != 1:
+        raise HTTPException(status_code=422, detail="Select two different bank accounts in the same currency.")
+    previous, corrected = banks[request.previous_bank_account_id], banks[request.corrected_bank_account_id]
+    suffix = re.sub(r"\D", "", previous.account_identifier)[-4:]
+    evidence = request.statement_reference.strip()
+    if len(suffix) != 4 or not re.search(rf"(?<!\d){suffix}(?!\d)", repayment.description) or len(evidence) < 3:
+        raise HTTPException(status_code=422, detail="The source account or statement evidence could not be verified.")
+    rows = db.query(JournalLine.journal_entry_id, Account.code, JournalLine.debit, JournalLine.credit).join(Account).filter(
+        JournalLine.journal_entry_id.in_(entries),
+    ).all()
+    sides = {key: sorted((code, debit, credit) for eid, code, debit, credit in rows if eid == key) for key in entries}
+    amount = next((debit for code, debit, _ in sides[advance.id] if code == 1120), Decimal("0"))
+    if amount <= 0 or sides[advance.id] != [(1120, amount, 0), (2110, 0, amount)] or sides[repayment.id] != [(1120, 0, amount), (2110, amount, 0)]:
+        raise HTTPException(status_code=422, detail="The pair must have equal and opposite bank and card amounts.")
+    bank_mask = mask_bank_account_identifier(corrected.account_identifier)
+    for entry, action in [(advance, "Card cash advance to"), (repayment, "Card repayment from")]:
+        description = f"{_CARD_CASH_PAIR_CORRECTION}{action} {bank_mask} · {evidence}"[:255]
+        db.add(JournalEntryDescriptionAudit(journal_entry_id=entry.id, user_id=user.id, previous_description=entry.description, new_description=description))
+        entry.description = description
+    advance.related_reference = f"credit-card-cash-advance:{ref[1]}:bank:{corrected.id}"
+    try:
+        db.commit()
+    except (ValueError, IntegrityError) as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error) if isinstance(error, ValueError) else "The pair could not be updated.") from error
+    return {"id": advance.id, "repayment_entry_id": repayment.id, "description": advance.description}
 
 
 @router.patch("/journal-entries/{entry_id}/transfer-bank-source")
