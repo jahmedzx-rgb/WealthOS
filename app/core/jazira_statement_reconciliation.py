@@ -25,6 +25,10 @@ _SNB_TRANSFERS = (
     ("2026-05-05", "7795.00", "1.00", "0.15"),
     ("2026-10-27", "1149.42", "0.50", "0.08"),
 )
+_VERIFIED_5653_PAYMENTS = (
+    ("2026-04-12", "167.62"),
+    ("2026-09-03", "94.67"),
+)
 
 
 def reconcile_jazira_statement(db: Session) -> list[int]:
@@ -124,6 +128,43 @@ def reconcile_jazira_statement(db: Session) -> list[int]:
             card.current_balance -= amount
             card.statement_balance = max(Decimal("0"), issued_balance - amount)
             jazira.current_balance -= amount
+
+    platinum = (db.query(CreditCardAccount)
+        .filter_by(user_id=jazira.user_id, id=7, last4="5653", issuer_bank="AJB", currency_code="SAR")
+        .with_for_update()
+        .one_or_none())
+    if platinum is not None and platinum.auto_statement_started_at is not None:
+        baseline = platinum.auto_statement_started_at.date()
+        opening = journal.filter(
+            JournalEntry.related_reference.in_(
+                [f"credit-card:{platinum.id}", f"opening-credit-card:{platinum.id}"],
+            ),
+        ).first()
+        if opening is not None:
+            liability = resolver.get_by_code(2110)
+            equity = resolver.get_by_code(3150)
+            for day, value in _VERIFIED_5653_PAYMENTS:
+                payment_date = datetime.fromisoformat(day).replace(tzinfo=UTC)
+                if payment_date.date() >= baseline:
+                    continue
+                amount = Decimal(value)
+                payment_ref = f"credit-card-payment:{platinum.id}"
+                existing = journal.join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id).filter(
+                    JournalEntry.related_reference == payment_ref,
+                    JournalLine.account_id == liability.id, JournalLine.debit == amount,
+                    JournalEntry.transaction_date >= payment_date - timedelta(days=1),
+                    JournalEntry.transaction_date < payment_date + timedelta(days=2),
+                ).first()
+                if existing is not None:
+                    continue
+                post(day, "Aljazira 7001 · card payment to 5653 · bank statement and SMS",
+                     payment_ref, liability, cash, amount)
+                # The verified September baseline already reflects these older
+                # payments. Reconcile the ledger at the baseline date without
+                # changing the statement amount or the card's current balance.
+                post(baseline.isoformat(), f"Aljazira card 5653 · opening reconciliation for payment {day}",
+                     f"opening-credit-card:{platinum.id}:{prefix}:{day}", equity, liability, amount)
+                jazira.current_balance -= amount
 
     if ids:
         db.commit()
