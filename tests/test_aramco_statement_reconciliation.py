@@ -8,7 +8,10 @@ import app.database.model_registry
 from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
-from app.core.aramco_statement_reconciliation import reconcile_aramco_employee_statements
+from app.core.aramco_statement_reconciliation import (
+    reconcile_aramco_employee_statements,
+    reconcile_aramco_january_opening,
+)
 from app.core.models.currency import Currency
 from app.core.models.entity import Entity
 from app.core.models.user import User
@@ -106,4 +109,21 @@ def test_statement_reconciliation_preserves_november_and_blocks_unverified_divid
         db.commit()
         assert DistributionTrackingService(db, 1).sync()["positions_checked"] == 0
         assert db.query(JournalEntry).count() == 17
+        assert portfolio.cash_balance == Decimal("8157.41")
+
+        opening = db.query(JournalEntry).filter(
+            JournalEntry.related_reference == "opening-portfolio:15:aramco-2026-statement:shares:2026-01-31",
+        ).one()
+        transfer_id = reconcile_aramco_january_opening(db)
+        assert transfer_id is not None
+        assert reconcile_aramco_january_opening(db) is None
+        assert db.query(JournalEntry).count() == 18
+        assert opening.transaction_date.date() == date(2026, 1, 1)
+        assert db.get(JournalEntry, transfer_id).transaction_date.date() == date(2026, 1, 5)
+        january_costs = [
+            sum(line.debit for line in db.query(JournalLine).filter_by(journal_entry_id=entry_id))
+            for entry_id in (opening.id, transfer_id)
+        ]
+        assert january_costs == [Decimal("12335.91"), Decimal("415.35")]
+        assert holding.quantity == 320
         assert portfolio.cash_balance == Decimal("8157.41")

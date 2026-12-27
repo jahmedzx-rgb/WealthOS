@@ -6,7 +6,8 @@ from decimal import Decimal
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
+from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
@@ -22,8 +23,8 @@ from app.investing.repositories.trade_repository import TradeRepository
 from app.investing.services.distribution_tracking_service import CONFIRMED_RECEIPT_SOURCE
 
 
-# January is the first verified closing balance. It includes the 15 shares
-# transferred in January, whose individual cost is unavailable.
+# The initial reconciliation used the January close as its starting point.
+# The December statement now lets us split that entry without changing its total.
 _SHARE_MOVEMENTS = (
     ("2026-01-31", 467, "12751.26"),
     ("2026-02-03", 13, "359.97"),
@@ -203,3 +204,64 @@ def reconcile_aramco_employee_statements(db: Session) -> dict | None:
 
     db.commit()
     return {"journal_ids": journal_ids, "shares": quantity, "cost": str(cost)}
+
+
+def reconcile_aramco_january_opening(db: Session) -> int | None:
+    prefix = "portfolio:15:aramco-2026-statement:shares:"
+    old_reference = f"opening-{prefix}2026-01-31"
+    entry = (db.query(JournalEntry)
+        .filter(JournalEntry.related_reference == old_reference)
+        .with_for_update()
+        .one_or_none())
+    if entry is None or entry.transaction_date.date() != date(2026, 1, 31):
+        return None
+    portfolio = db.get(Portfolio, 15)
+    if portfolio is None or portfolio.name != "Aramco Employee Share Plan":
+        return None
+    if db.get(Entity, portfolio.entity_id).user_id != entry.user_id:
+        return None
+    if db.query(JournalEntry).filter(
+        JournalEntry.user_id == entry.user_id,
+        JournalEntry.related_reference.in_([f"opening-{prefix}2026-01-01", f"{prefix}2026-01-05"]),
+    ).first():
+        return None
+
+    resolver = AccountResolver(db)
+    equity = resolver.get_by_code(3150)
+    investment = resolver.get_saudi_stocks_account()
+    lines = db.query(JournalLine).filter_by(journal_entry_id=entry.id).all()
+    by_account = {line.account_id: line for line in lines}
+    if len(lines) != 2 or set(by_account) != {equity.id, investment.id}:
+        return None
+    previous_cost = Decimal("12751.26")
+    opening_cost = Decimal("12335.91")
+    if (
+        (by_account[investment.id].debit, by_account[investment.id].credit) != (previous_cost, 0)
+        or (by_account[equity.id].debit, by_account[equity.id].credit) != (0, previous_cost)
+    ):
+        return None
+
+    description = "Aramco 9840 · Opening balance from December statement · 452 shares"
+    db.add(JournalEntryDescriptionAudit(
+        journal_entry_id=entry.id, user_id=entry.user_id,
+        previous_description=entry.description, new_description=description,
+    ))
+    entry.description = description
+    entry.related_reference = f"opening-{prefix}2026-01-01"
+    entry.transaction_date = datetime(2026, 1, 1, tzinfo=UTC)
+    by_account[investment.id].debit = opening_cost
+    by_account[equity.id].credit = opening_cost
+    additional_cost = previous_cost - opening_cost
+    transfer = LedgerService(db).post(
+        user_id=entry.user_id,
+        description="Aramco 9840 · Employee plan share transfer · 15 shares · ref. 293331544 · settled 06 Jan",
+        transaction_date=datetime(2026, 1, 5, tzinfo=UTC),
+        related_reference=f"{prefix}2026-01-05",
+        lines=[
+            JournalLineInput(account_id=investment.id, debit=additional_cost),
+            JournalLineInput(account_id=equity.id, credit=additional_cost),
+        ],
+    )
+    transfer_id = transfer.id
+    db.commit()
+    return transfer_id
