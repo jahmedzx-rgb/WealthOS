@@ -2,7 +2,7 @@ from datetime import datetime
 
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -67,6 +67,10 @@ class Portfolio(Base):
     )
 
     cash_balance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)
+
+    verified_distributions_only: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False,
+    )
 
     is_active: Mapped[bool] = mapped_column(
         Boolean,

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.accounting.models.journal_entry import JournalEntry
@@ -70,7 +71,12 @@ class DistributionTrackingService:
             .join(Position,
                   (Position.portfolio_id == DistributionAnnouncement.portfolio_id)
                   & (Position.security_id == DistributionAnnouncement.security_id))
-            .filter(DistributionAnnouncement.user_id == self.user_id)
+            .join(Portfolio, Portfolio.id == DistributionAnnouncement.portfolio_id)
+            .filter(
+                DistributionAnnouncement.user_id == self.user_id,
+                or_(Portfolio.verified_distributions_only.is_(False),
+                    DistributionAnnouncement.source.contains(CONFIRMED_RECEIPT_SOURCE)),
+            )
             .all())
         recalculated = 0
         for item, position in rows:
@@ -245,9 +251,13 @@ class DistributionTrackingService:
             .join(Security, Security.id == DistributionAnnouncement.security_id)
             .join(Portfolio, Portfolio.id == DistributionAnnouncement.portfolio_id)
             .join(Entity, Entity.id == Portfolio.entity_id)
-            .filter(DistributionAnnouncement.user_id == self.user_id,
-                    DistributionAnnouncement.payment_date <= today,
-                    DistributionAnnouncement.payment_date >= cutoff)
+            .filter(
+                DistributionAnnouncement.user_id == self.user_id,
+                DistributionAnnouncement.payment_date <= today,
+                DistributionAnnouncement.payment_date >= cutoff,
+                or_(Portfolio.verified_distributions_only.is_(False),
+                    DistributionAnnouncement.source.contains(CONFIRMED_RECEIPT_SOURCE)),
+            )
             .all())
         resolver = AccountResolver(self.db)
         ledger = LedgerService(self.db)
@@ -297,7 +307,8 @@ class DistributionTrackingService:
             .join(Portfolio, Portfolio.id == Position.portfolio_id)
             .outerjoin(Broker, Broker.id == Portfolio.broker_id)
             .join(Entity, Entity.id == Portfolio.entity_id)
-            .filter(Entity.user_id == self.user_id, Position.quantity >= 0, Security.security_type.in_(["STOCK", "ETF", "REIT", "MUTUAL_FUND"])))
+            .filter(Entity.user_id == self.user_id, Portfolio.verified_distributions_only.is_(False),
+                    Position.quantity >= 0, Security.security_type.in_(["STOCK", "ETF", "REIT", "MUTUAL_FUND"])))
         if symbol:
             query = query.filter(Security.symbol == symbol.upper())
         rows = query.all()

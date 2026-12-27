@@ -1,5 +1,6 @@
 import sys
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -37,6 +38,7 @@ _configure_utf8_console()
 async def lifespan(_app: FastAPI):
     from app.investing.services.distribution_sync_scheduler import distribution_sync_loop
     from app.investing.services.month_end_snapshot_scheduler import month_end_snapshot_loop
+    from app.core.aramco_statement_reconciliation import reconcile_aramco_employee_statements
     from app.core.wadaie_queue_reconciliation import reconcile_statement_verified_wadaie_queue
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
@@ -60,6 +62,16 @@ async def lifespan(_app: FastAPI):
             post_snb_capital_november_statement(db)
             post_confirmed_abyan_us_november_calls(db)
             reconcile_statement_verified_wadaie_queue(db)
+            try:
+                result = reconcile_aramco_employee_statements(db)
+                if result:
+                    logging.getLogger("uvicorn.error").info(
+                        "Aramco statement reconciliation committed: %d journals",
+                        len(result["journal_ids"]),
+                    )
+            except Exception:
+                db.rollback()
+                logging.getLogger("uvicorn.error").exception("Aramco statement reconciliation rolled back")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
