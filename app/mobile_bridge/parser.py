@@ -34,6 +34,11 @@ INFORMATIONAL_PATTERN = re.compile(
 )
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)", re.I)
+REVERSED_AMOUNT_FIELD_PATTERN = re.compile(
+    r"^[ \t]*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)[ \t]*"
+    r"([-+]?[ \t]*\d[\d,]*(?:\.\d{1,2})?)[ \t]*(?:المبلغ|مبلغ|القيمة)[ \t]*[:：][ \t]*$",
+    re.I | re.M,
+)
 BALANCE_FIELD_PATTERN = re.compile(
     r"\b(?:available\s+balance|remaining\s+(?:balance|limit)|balance\s*[:：])|"
     r"(?:الرصيد\s+(?:المتاح|المتوفر|المتبقي)|الصرف\s+المتبقي)",
@@ -187,6 +192,7 @@ def amount_from(value: str) -> Decimal | None:
     # fees, statement totals, or available balances later in the SMS.
     primary = (
         BROKER_EXECUTED_AMOUNT_PATTERN.search(value)
+        or REVERSED_AMOUNT_FIELD_PATTERN.search(value)
         or PAYMENT_AMOUNT_PATTERN.search(value)
         or TRANSFER_CURRENCY_AMOUNT_PATTERN.search(value)
         or TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value)

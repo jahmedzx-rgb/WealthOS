@@ -182,6 +182,14 @@ def test_phone_banking_login_number_is_filtered_without_an_otp_label():
     assert parse_financial_message("Jazira Bank", body, datetime(2026, 6, 11, tzinfo=UTC)) is None
 
 
+def test_bsf_reversed_amount_field_does_not_read_destination_account_as_amount():
+    body = "حوالة واردة\nSAR 49.52مبلغ:\n0202لـ: ****\nWadaieمن:\n0018آيبان: ****"
+    parsed = parse_financial_message("BSF", body, datetime(2026, 9, 6, tzinfo=UTC))
+    assert parsed is not None
+    assert parsed.amount == Decimal("49.52")
+    assert parsed.currency == "SAR"
+
+
 def test_financial_parser_is_sender_agnostic_for_approved_institutions():
     for sender in ("SNB", "Jazira", "SNB-Capital", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD"):
         parsed = parse_financial_message(

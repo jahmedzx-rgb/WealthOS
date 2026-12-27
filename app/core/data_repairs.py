@@ -39,6 +39,27 @@ _WADAIE_BANK_INCOME_ENTRIES = {
     407: Decimal("500.00"),
 }
 
+
+def repair_bsf_reversed_amount_drafts(db: Session) -> list[int]:
+    """Re-read the verified BSF drafts that parsed their destination as 202."""
+    from app.api.v1.mobile_bridge import repair_specific_mobile_operations
+    from app.core.models.user import User
+
+    verified_ids = (3463, 3466, 3467, 3482, 3485, 3490, 3491)
+    rows = (db.query(ImportedOperation.id, ImportBatch.user_id)
+        .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
+        .filter(ImportedOperation.id.in_(verified_ids), ImportedOperation.status == "PENDING",
+                ImportedOperation.amount == Decimal("202"), ImportedOperation.description.startswith("BSF ·"))
+        .all())
+    corrected = []
+    for user_id in {row.user_id for row in rows}:
+        result = repair_specific_mobile_operations(
+            operation_ids=[row.id for row in rows if row.user_id == user_id],
+            db=db, user=db.get(User, user_id),
+        )
+        corrected.extend(result["refreshed_ids"])
+    return corrected
+
 # AlAhli Tadawul November 2026 cash statement matched to the exact phone
 # notifications that are still pending in the review queue.  The statement's
 # running balance reconciles from SAR 1.37 to SAR 1.33, so these are the cash

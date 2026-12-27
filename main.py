@@ -53,6 +53,7 @@ async def lifespan(_app: FastAPI):
         prefer_phone_synced_snb_capital_sale_sms,
         restore_statement_matched_snb_capital_transfer,
         reclassify_wadaie_bank_receipts_as_income,
+        repair_bsf_reversed_amount_drafts,
         repair_duplicate_snb_capital_transfer,
     )
 
@@ -97,6 +98,15 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 db.rollback()
                 logging.getLogger("uvicorn.error").exception("D360 statement reconciliation rolled back")
+            try:
+                repaired_bsf = repair_bsf_reversed_amount_drafts(db)
+                if repaired_bsf:
+                    logging.getLogger("uvicorn.error").info(
+                        "BSF reversed amount fields repaired: %d", len(repaired_bsf),
+                    )
+            except Exception:
+                db.rollback()
+                logging.getLogger("uvicorn.error").exception("BSF draft amount repair rolled back")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
