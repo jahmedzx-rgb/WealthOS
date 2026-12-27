@@ -176,6 +176,12 @@ def test_purge_removes_legacy_sensitive_rows_but_keeps_transaction_references():
     assert db.query(ImportedOperation).count() == 1
 
 
+def test_phone_banking_login_number_is_filtered_without_an_otp_label():
+    body = "الرجاء استخدام الرقم 1234 للدخول لخدمات الهاتف المصرفي"
+    assert is_sensitive_authentication_message(body)
+    assert parse_financial_message("Jazira Bank", body, datetime(2026, 6, 11, tzinfo=UTC)) is None
+
+
 def test_financial_parser_is_sender_agnostic_for_approved_institutions():
     for sender in ("SNB", "Jazira", "SNB-Capital", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD"):
         parsed = parse_financial_message(
