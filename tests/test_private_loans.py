@@ -4,13 +4,14 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.accounting.models import Account, JournalEntry, JournalLine, MonthClose, BankAccount, Loan
-from app.accounting.models.loan import PrivateLoanEvent
+from app.accounting.models.loan import LoanPayment, PrivateLoanEvent
 from app.core.models.user import User
 from app.database.base import Base
 from app.accounting.services.journal_integrity import AccountingSession
 from app.accounting.schemas.private_loan import PrivateLoanRequest, PrivateLoanPaymentRequest, PrivateLoanPriorPaymentRequest, PrivateLoanPriorPaymentBulkRequest
 from app.accounting.services.private_loan_service import PrivateLoanService
 from app.accounting.services.loan_service import LoanService
+from app.accounting.schemas.loan import LoanRequest, LoanPaymentRequest, LoanStatementReconciliation
 
 @pytest.fixture
 def db():
@@ -62,6 +63,30 @@ def test_historical_payment_reduces_debt_without_changing_current_bank_balance(d
     assert event['note']=='SNB WORLD credit card'
     entry=db.get(JournalEntry,event['journal_entry_id'])
     assert entry.related_reference==f'private-loan-historical-payment:{loan.id}'
+
+
+def test_statement_reconciliation_inserts_missing_installment_and_keeps_later_bank_posting(db):
+    LoanPayment.__table__.create(db.get_bind())
+    service = LoanService(db, 1)
+    loan = service.create(LoanRequest(recording_method='OPENING', name='Statement fixture', lender='Fixture bank',
+        loan_type='LONG_TERM', principal_amount=12000, amount_received=12000, annual_rate=12, term_months=12,
+        monthly_payment=1000, first_payment_date=date(2025,1,15), destination_bank_account_id=1,
+        opening_balance_date=date(2025,2,1), current_outstanding_balance=9000, remaining_installments=10))
+    later = service.record_payment(loan.id, LoanPaymentRequest(amount=1000, payment_date=date(2025,3,15),
+        payment_bank_account_id=1, idempotency_key='statement-fixture-march'))
+    later_id = later.journal_entry_id
+    request = LoanStatementReconciliation(payment_bank_account_id=1, source='Fixture bank statement',
+        missing_payment={'payment_date':'2025-02-15','amount':1000},
+        prior_payments=[{'payment_date':'2025-01-15','amount':1000}])
+    result = service.reconcile_statement(loan.id, request)
+    assert service.reconcile_statement(loan.id, request) == result
+    assert [row.installment_number for row in service.payment_history(loan.id)] == [2, 3]
+    assert later.journal_entry_id == later_id
+    assert later.interest_paid == Decimal('80.90')
+    assert loan.outstanding_balance == Decimal('7170.90')
+    assert db.get(BankAccount,1).current_balance == Decimal('98000.00')
+    assert db.query(JournalEntry).count() == 3
+    assert len(loan.private_details['statement_prior_payments']) == 1
 
 def test_preopening_detail_is_informational_and_capped_at_prior_paid(db):
     service=PrivateLoanService(db,1);loan=service.create(opening())

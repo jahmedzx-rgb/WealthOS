@@ -1,11 +1,12 @@
 import { CalendarDays, CheckCircle2, Landmark, ReceiptText } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router-dom'
 import FormattedMoney from '../components/ui/FormattedMoney'
 import PageHeader from '../components/ui/PageHeader'
+import DateInput from '../components/DateInput'
 import { useCurrency } from '../context/CurrencyContext'
 import { useLanguage } from '../context/LanguageContext'
-import { getLoans, getLoanPayments, getPrivateLoanHistory, type Loan, type LoanPayment, type PrivateLoanEvent } from '../services/accountingService'
+import { getBankAccounts, getLoans, getLoanPayments, getPrivateLoanHistory, reconcileLoanStatement, type BankAccount, type Loan, type LoanPayment, type PrivateLoanEvent } from '../services/accountingService'
 import { displayLocale, formatDisplayInteger, formatDisplayPercent } from '../utils/localeFormat'
 import { projectedEarlySettlement } from '../utils/loanProjection'
 import './LoanDetailsPage.css'
@@ -25,6 +26,11 @@ export default function LoanDetailsPage(){
   const [history,setHistory]=useState<PrivateLoanEvent[]>([])
   const [payments,setPayments]=useState<LoanPayment[]>([])
   const [loading,setLoading]=useState(true)
+  const [statementOpen,setStatementOpen]=useState(false)
+  const [statementBusy,setStatementBusy]=useState(false)
+  const [statementStatus,setStatementStatus]=useState('')
+  const [banks,setBanks]=useState<BankAccount[]>([])
+  const [statement,setStatement]=useState({bank:'',date:'',amount:'',source:'',prior:''})
   const {t,language}=useLanguage()
   const currency=useCurrency()
   const money=(value:number)=><FormattedMoney value={currency.formatMoney(value)}/>
@@ -49,6 +55,44 @@ export default function LoanDetailsPage(){
     })
   },[loan,remaining,completed,paymentDay])
   const date=(value:Date|string)=>new Intl.DateTimeFormat(displayLocale(language),{day:'2-digit',month:'short',year:'numeric'}).format(typeof value==='string'?new Date(`${value}T12:00:00`):value)
+  const updateStatement=(name:keyof typeof statement,value:string)=>setStatement(current=>({...current,[name]:value}))
+  async function openStatement() {
+    if (!loan) return
+    setStatementStatus('')
+    try {
+      const accounts=await getBankAccounts()
+      setBanks(accounts.filter(account=>account.currency_code==='SAR'))
+      setStatement(current=>({...current,amount:String(loan.monthly_payment),bank:String(details?.payment_bank_account_id??loan.destination_bank_account_id??'')}))
+      setStatementOpen(true)
+    } catch {
+      setStatementStatus(t('Unable to load accounts.'))
+    }
+  }
+  async function saveStatement(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!loan || statementBusy) return
+    const prior=statement.prior.trim().split(/\r?\n/).filter(Boolean).map(line=>line.trim().match(/^(\d{4}-\d{2}-\d{2})\s*,\s*(\d+(?:\.\d{1,2})?)$/))
+    if (prior.some(item=>!item)) {
+      setStatementStatus(t('Use YYYY-MM-DD,amount for each prior payment.'))
+      return
+    }
+    setStatementBusy(true)
+    setStatementStatus('')
+    try {
+      await reconcileLoanStatement(loan.id, {payment_bank_account_id:Number(statement.bank),source:statement.source.trim(),
+        missing_payment:{payment_date:statement.date,amount:Number(statement.amount)},
+        prior_payments:prior.flatMap(item=>item?[{payment_date:item[1],amount:Number(item[2])}]:[])})
+      const [loans,updatedPayments]=await Promise.all([getLoans(),getLoanPayments(loan.id)])
+      setLoan(loans.find(item=>item.id===loan.id)??loan)
+      setPayments(updatedPayments)
+      setStatementOpen(false)
+      setStatementStatus(t('Loan statement reconciled.'))
+    } catch(error) {
+      setStatementStatus(error instanceof Error?error.message:t('Unable to reconcile loan statement.'))
+    } finally {
+      setStatementBusy(false)
+    }
+  }
   if(loading)return <section className="loan-details-page"><p>{t('Loading loan details…')}</p></section>
   if(!loan)return <section className="loan-details-page"><div className="loan-details-page__empty">{t('Loan not found.')}</div></section>
   if(loan.loan_type==='PRIVATE_FLEXIBLE'){
@@ -101,6 +145,28 @@ export default function LoanDetailsPage(){
         <div className="loan-details-schedule__rows">{schedule.map((item,index)=><div key={item.installmentNumber}><span>{formatDisplayInteger(item.installmentNumber,language)}</span><span>{date(item.date)}</span><strong>{money(item.amount)}</strong><em className={index===0?'is-next':''}><CheckCircle2 size={12}/>{t(index===0?'Next':'Upcoming')}</em></div>)}</div>
       </section>
       <section className="loan-details-card loan-details-schedule"><header><ReceiptText size={17}/><div><h2>{t('Payment history')}</h2><p>{t('Recorded monthly installments and their principal and interest split.')}</p></div></header>{payments.length?<><div className="loan-details-schedule__head"><span>#</span><span>{t('Date')}</span><span>{t('Amount')}</span><span>{t('Balance after payment')}</span></div><div className="loan-details-schedule__rows">{payments.map(payment=><div key={payment.id}><span>{formatDisplayInteger(payment.installment_number,language)}</span><span>{date(payment.payment_date)}</span><strong>{money(Number(payment.amount))}<small>{t('Principal')}: {money(Number(payment.principal_paid))} · {t('Interest')}: {money(Number(payment.interest_paid))}</small></strong><em>{money(Number(payment.outstanding_after))}</em></div>)}</div></>:<p className="loan-details-schedule__empty">{t('No monthly payments recorded yet.')}</p>}</section>
+      {Boolean(details?.statement_prior_payments?.length)&&<section className="loan-details-card loan-details-schedule">
+        <header><ReceiptText size={17}/><div><h2>{t('Paid before opening')}</h2><p>{t('Statement history only')}</p></div></header>
+        <div className="loan-details-schedule__rows">{details?.statement_prior_payments?.map(item=><div key={item.date}>
+          <span>{date(item.date)}</span><strong>{money(Number(item.amount))}</strong><span>••••{item.bank_last4}</span><em>{t('Recorded')}</em>
+        </div>)}</div>
+      </section>}
+      {details?.opening_balance_date&&loan.status==='ACTIVE'&&<section className="loan-details-card">
+        <header><ReceiptText size={17}/><div><h2>{t('Loan statement reconciliation')}</h2></div></header>
+        {!statementOpen&&<button type="button" onClick={()=>void openStatement()}>{t('Reconcile loan statement')}</button>}
+        {statementOpen&&<form onSubmit={saveStatement} className="loan-statement-form">
+          <label>{t('Payment bank account')}<select required value={statement.bank} onChange={event=>updateStatement('bank',event.target.value)}>
+            <option value="">{t('Select a bank account')}</option>{banks.map(bank=><option key={bank.id} value={bank.id}>{bank.bank_name} · {bank.account_name} · ••••{bank.account_identifier.slice(-4)}</option>)}
+          </select></label>
+          <label>{t('Missing payment date')}<DateInput required value={statement.date} onChange={event=>updateStatement('date',event.target.value)}/></label>
+          <label>{t('Installment amount')}<input required type="number" step="0.01" min="0.01" value={statement.amount} onChange={event=>updateStatement('amount',event.target.value)}/></label>
+          <label>{t('Statement source')}<input required minLength={3} maxLength={120} value={statement.source} onChange={event=>updateStatement('source',event.target.value)}/></label>
+          <label>{t('Prior payments for history only')}<textarea rows={5} placeholder="YYYY-MM-DD,amount" value={statement.prior} onChange={event=>updateStatement('prior',event.target.value)}/></label>
+          <button type="button" disabled={statementBusy} onClick={()=>setStatementOpen(false)}>{t('Cancel')}</button>
+          <button type="submit" disabled={statementBusy}>{t('Apply statement reconciliation')}</button>
+        </form>}
+        {statementStatus&&<p role="status">{statementStatus}</p>}
+      </section>}
     </div>
   </section>
 }

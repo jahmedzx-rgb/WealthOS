@@ -78,6 +78,18 @@ class LoanPaymentRequest(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class LoanStatementPayment(BaseModel):
+    payment_date: date
+    amount: Decimal = Field(gt=0, decimal_places=2, max_digits=18)
+
+
+class LoanStatementReconciliation(BaseModel):
+    payment_bank_account_id: int = Field(gt=0)
+    source: str = Field(min_length=3, max_length=120)
+    missing_payment: LoanStatementPayment
+    prior_payments: list[LoanStatementPayment] = Field(default_factory=list, max_length=120)
+
+
 class LoanRefinanceRequest(BaseModel):
     lender: str = Field(..., min_length=2, max_length=120)
     principal_amount: Decimal = Field(..., gt=0)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 import hashlib
 import json
@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.accounting.models.loan import Loan, LoanPayment
 from app.accounting.models.bank_account import BankAccount
+from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_line import JournalLine
+from app.accounting.models.month_close import MonthClose
 from app.accounting.schemas.journal import JournalLineInput
-from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest
+from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest, LoanStatementReconciliation
 from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.core.balance_policy import has_insufficient_balance
@@ -252,6 +255,113 @@ class LoanService:
         if loan.loan_type == "PRIVATE_FLEXIBLE":
             raise ValueError("Use the private-loan payment history.")
         return self.db.query(LoanPayment).filter_by(user_id=self.user_id, loan_id=loan.id).order_by(LoanPayment.installment_number).all()
+
+    def reconcile_statement(self, loan_id: int, request: LoanStatementReconciliation) -> dict:
+        self.db.query(User).filter_by(id=self.user_id).with_for_update().one()
+        loan = self.get(loan_id)
+        details = dict(loan.private_details or {})
+        if loan.status != "ACTIVE" or loan.loan_type == "PRIVATE_FLEXIBLE" or not details.get("opening_balance_date"):
+            raise ValueError("An active scheduled loan with a recorded opening balance is required.")
+        opening = date.fromisoformat(details["opening_balance_date"])
+        payment = request.missing_payment
+        if payment.payment_date < opening or payment.payment_date > date.today():
+            raise ValueError("The missing payment must be on or after opening and already occurred.")
+        bank_record = self.db.query(BankAccount).filter_by(id=request.payment_bank_account_id, user_id=self.user_id).with_for_update().first()
+        if bank_record is None or bank_record.currency_code != "SAR":
+            raise ValueError("Select a valid SAR bank account.")
+        history = self.payment_history(loan.id)
+        prior = {row["date"]: row for row in details.get("statement_prior_payments", [])}
+        for item in request.prior_payments:
+            day = item.payment_date.isoformat()
+            if item.payment_date >= opening or any(row.payment_date == item.payment_date for row in history):
+                raise ValueError("History-only details must precede the opening balance and have no posted payment.")
+            if day in prior and (Decimal(prior[day]["amount"]) != item.amount or prior[day]["bank_last4"] != bank_record.account_identifier[-4:]):
+                raise ValueError("A different history-only payment already uses that date.")
+            prior.setdefault(day, {"date": day, "amount": str(item.amount), "bank_last4": bank_record.account_identifier[-4:], "source": request.source.strip()})
+        details["statement_prior_payments"] = [prior[key] for key in sorted(prior)]
+        existing = next((row for row in history if row.payment_date == payment.payment_date), None)
+        if existing:
+            if existing.amount != payment.amount or existing.bank_account_id != bank_record.id:
+                raise ValueError("The date already has a different posted installment.")
+            loan.private_details = details
+            self.db.commit()
+            return {"journal_entry_id": existing.journal_entry_id, "history_count": len(prior)}
+        following = [row for row in history if row.payment_date > payment.payment_date]
+        if not following or has_insufficient_balance(bank_record.current_balance, payment.amount):
+            raise ValueError("An existing later installment and sufficient bank funds are required to fill a gap.")
+        first = following[0]
+        months = 12 * (first.payment_date.year - payment.payment_date.year) + first.payment_date.month - payment.payment_date.month
+        number = first.installment_number - months
+        previous_number = max((row.installment_number for row in history if row.payment_date < payment.payment_date), default=0)
+        if months <= 0 or number <= previous_number:
+            raise ValueError("The statement date does not fit an unused installment in the existing sequence.")
+        if self.db.query(MonthClose.id).filter(
+            MonthClose.user_id == self.user_id, MonthClose.status == "CLOSED",
+            MonthClose.period_start <= following[-1].payment_date, MonthClose.period_end >= payment.payment_date,
+        ).first():
+            raise ValueError("The correction overlaps a closed accounting period.")
+        if following[-1].outstanding_after != loan.outstanding_balance:
+            raise ValueError("The loan balance differs from its last installment. Reconcile it before inserting an older payment.")
+
+        liability = self.accounts.get_by_code(loan.liability_account_code)
+        finance = self.accounts.get_by_code(5790)
+        bank = self.accounts.get_by_code(1120)
+        starting_balance = first.outstanding_after + first.principal_paid
+        def split(amount, balance):
+            interest = (balance * loan.annual_rate / Decimal("1200")).quantize(Decimal("0.01"))
+            principal = amount - interest
+            if not 0 < principal < balance:
+                raise ValueError("The corrected installment would require a separate loan settlement review.")
+            return principal, interest
+
+        principal, interest = split(payment.amount, starting_balance)
+        balance = starting_balance - principal
+        plans = []
+        for row in following:
+            entry = self.db.query(JournalEntry).filter_by(id=row.journal_entry_id, user_id=self.user_id).one()
+            lines = self.db.query(JournalLine).filter_by(journal_entry_id=entry.id).all()
+            by_account = {line.account_id: line for line in lines}
+            debt, fee, cash = (by_account.get(account.id) for account in (liability, finance, bank))
+            if (len(lines) != (3 if row.interest_paid else 2) or debt is None or cash is None
+                or debt.debit != row.principal_paid or cash.credit != row.amount
+                or (fee.debit if fee else 0) != row.interest_paid):
+                raise ValueError("An existing installment's journal does not match its recorded split.")
+            updated_principal, updated_interest = split(row.amount, balance)
+            if bool(updated_interest) != bool(fee):
+                raise ValueError("The revised interest requires a separate ledger review.")
+            balance -= updated_principal
+            plans.append((row, debt, fee, updated_principal, updated_interest, balance))
+
+        new_lines = [JournalLineInput(account_id=liability.id, debit=principal), JournalLineInput(account_id=bank.id, credit=payment.amount)]
+        if interest:
+            new_lines.append(JournalLineInput(account_id=finance.id, debit=interest))
+        entry = self.ledger.post(description=f"Loan installment {number}: {loan.name}", lines=new_lines, user_id=self.user_id,
+            transaction_date=datetime.combine(payment.payment_date, time(12), tzinfo=UTC),
+            related_reference=f"loan-payment:{loan.id}:installment:{number}:bank-account:{bank_record.id}")
+        loan.outstanding_balance = starting_balance - principal
+        key = f"statement-reconcile:{loan.id}:{payment.payment_date}"
+        self.db.add(LoanPayment(user_id=self.user_id, loan_id=loan.id, installment_number=number, payment_date=payment.payment_date,
+            amount=payment.amount, principal_paid=principal, interest_paid=interest, outstanding_after=loan.outstanding_balance,
+            remaining_installments=self._remaining_installments(loan), bank_account_id=bank_record.id, journal_entry_id=entry.id,
+            idempotency_key=key, payload_hash=hashlib.sha256(key.encode()).hexdigest(), note=request.source.strip()))
+        audit = []
+        for row, debt, fee, updated_principal, updated_interest, balance in plans:
+            audit.append({"journal_entry_id": row.journal_entry_id, "principal": str(row.principal_paid),
+                "interest": str(row.interest_paid), "outstanding_after": str(row.outstanding_after)})
+            debt.debit = row.principal_paid = updated_principal
+            if fee is not None:
+                fee.debit = updated_interest
+            row.interest_paid = updated_interest
+            loan.outstanding_balance = row.outstanding_after = balance
+            row.remaining_installments = self._remaining_installments(loan)
+        bank_record.current_balance -= payment.amount
+        details["remaining_installments"] = self._remaining_installments(loan)
+        details["current_outstanding_balance"] = str(loan.outstanding_balance)
+        details["statement_reconciliation_audit"] = [*details.get("statement_reconciliation_audit", []),
+            {"entry_id": entry.id, "source": request.source.strip(), "revised_installments": audit}]
+        loan.private_details = details
+        self.db.commit()
+        return {"journal_entry_id": entry.id, "history_count": len(prior)}
 
     @staticmethod
     def _remaining_installments(loan: Loan) -> int:

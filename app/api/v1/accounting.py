@@ -55,7 +55,7 @@ from app.accounting.schemas.withdraw_cash import (
     WithdrawCashRequest,
 )
 from app.database.engine import get_db
-from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest
+from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanSettlementRequest, LoanUpdateRequest, LoanPaymentRequest, LoanStatementReconciliation
 from app.accounting.services.loan_service import LoanService
 from app.accounting.services.financial_summary_service import FinancialSummaryService
 from app.accounting.services.funds_transfer_service import FundsTransferService
@@ -2065,6 +2065,15 @@ def get_loan_payments(loan_id: int, db: Session = Depends(get_db), user: User = 
         return [{column.name: getattr(payment, column.name) for column in payment.__table__.columns} for payment in payments]
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/loans/{loan_id}/statement-reconciliation")
+def reconcile_loan_statement(loan_id: int, request: LoanStatementReconciliation, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return LoanService(db, user.id).reconcile_statement(loan_id, request)
+    except (ValueError, IntegrityError) as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error) if isinstance(error, ValueError) else "Conflicting payment. Refresh and retry.") from error
 
 
 @router.post("/loans/{loan_id}/refinance")
