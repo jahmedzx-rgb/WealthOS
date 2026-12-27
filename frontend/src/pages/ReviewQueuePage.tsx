@@ -22,7 +22,11 @@ const messageDirection=(value:string):'rtl'|'ltr'=>{
   const latin=(value.match(/[A-Za-z]/g)??[]).length
   return arabic>=latin?'rtl':'ltr'
 }
-const verificationFor=(item:PendingReviewItem)=>item.amount!==null&&item.transaction_date!==null&&item.operation_type!=='Unclassified'
+const verificationFor=(item:PendingReviewItem)=>{
+  const amount=Number(item.amount)
+  return Number.isFinite(amount)&&amount>0&&Boolean(item.currency?.trim())&&
+    Boolean(item.transaction_date)&&Boolean(item.operation_type)&&item.operation_type!=='Unclassified'
+}
 const confidencePercent=(value:number)=>{
   const numeric=Number(value)
   if(!Number.isFinite(numeric))return 0
@@ -55,7 +59,7 @@ export default function ReviewQueuePage(){
   const[typeSaving,setTypeSaving]=useState<Set<number>>(new Set())
   const classificationApplied=useRef(false)
   const repairAttempted=useRef(new Set<number>())
-  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{if(!classificationApplied.current){try{await reclassifyPendingTransfers();classificationApplied.current=true}catch{/* Keep the queue usable and retry on the next load. */}}let next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters);const repairIds=next.items.filter(item=>(item.amount===null||/AlRajhiBank/i.test(item.description))&&!repairAttempted.current.has(item.id)).map(item=>item.id);if(repairIds.length){repairIds.forEach(id=>repairAttempted.current.add(id));try{const repaired=await repairSpecificMobileOperations(repairIds);if(repaired.refreshed>0)next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters)}catch{/* A repair failure must not block review of the page. */}}setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[filters,t])
+  const load=useCallback(async(targetPage:number)=>{setLoading(true);setError('');try{if(!classificationApplied.current){try{await reclassifyPendingTransfers();classificationApplied.current=true}catch{/* Keep the queue usable and retry on the next load. */}}let next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters);const repairIds=next.items.filter(item=>(item.amount===null||!item.currency||/AlRajhiBank/i.test(item.description))&&!repairAttempted.current.has(item.id)).map(item=>item.id);if(repairIds.length){repairIds.forEach(id=>repairAttempted.current.add(id));try{const repaired=await repairSpecificMobileOperations(repairIds);if(repaired.refreshed>0)next=await getPendingReviewPage(targetPage,PAGE_SIZE,filters)}catch{/* A repair failure must not block review of the page. */}}setData(next);if(next.page!==targetPage)setPage(next.page)}catch(reason){setError(t(reason instanceof Error?reason.message:'Unable to load review queue.'))}finally{setLoading(false)}},[filters,t])
   useEffect(()=>{const timer=window.setTimeout(()=>void load(page),250);return()=>window.clearTimeout(timer)},[load,page])
   const setFilter=<K extends keyof PendingReviewFilters>(key:K,value:PendingReviewFilters[K])=>{setPage(1);setFilters(current=>({...current,[key]:value||undefined}))}
   const hasFilters=Object.values(filters).some(Boolean)

@@ -532,6 +532,7 @@ def refresh_incomplete_mobile_operations(
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
             ImportBatch.user_id == user.id,
+            ImportedOperation.status == "PENDING",
         )
         .order_by(ImportedOperation.id)
         .limit(limit)
@@ -539,7 +540,10 @@ def refresh_incomplete_mobile_operations(
     rows = []
     for operation in candidates:
         try:
-            missing = operation.amount is None or not math.isfinite(float(operation.amount))
+            missing = (
+                operation.amount is None or not math.isfinite(float(operation.amount))
+                or operation.amount <= 0 or not operation.currency
+            )
         except (TypeError, ValueError, OverflowError):
             missing = True
         if missing:
@@ -562,7 +566,10 @@ def refresh_incomplete_mobile_operations(
             sender = description[0]
             body = description[1] if len(description) == 2 else operation.source_text
         normalized_body = normalize(body or operation.description or operation.source_text)
-        parsed = parse_financial_message(sender, normalized_body, received_at)
+        if is_sensitive_authentication_message(normalized_body):
+            unresolved_ids.append(operation.id)
+            continue
+        parsed = parse_financial_message(sender, body or normalized_body, received_at)
         detected_amount = parsed.amount if parsed is not None else amount_from_evidence(
             operation.source_text, operation.description,
         )
@@ -583,7 +590,7 @@ def refresh_incomplete_mobile_operations(
             operation.confidence = parsed.confidence
             operation.source_text = parsed.source_text
         elif operation.currency is None:
-            operation.currency = currency_from(normalized_body)
+            operation.currency = currency_from(normalized_body, detected_amount)
         refreshed += 1
         refreshed_ids.append(operation.id)
     db.commit()
@@ -734,6 +741,7 @@ def repair_specific_mobile_operations(
         .join(ImportBatch, ImportBatch.id == ImportedOperation.batch_id)
         .filter(
             ImportBatch.user_id == user.id,
+            ImportedOperation.status == "PENDING",
             ImportedOperation.id.in_(set(operation_ids)),
         )
         .all())
@@ -748,12 +756,15 @@ def repair_specific_mobile_operations(
             description = (operation.description or "").split(" · ", 1)
             sender = description[0]
             body = description[1] if len(description) == 2 else operation.source_text
-        normalized_body = normalize(body)
+        normalized_body = normalize(body or operation.description or operation.source_text)
         try:
             received_at = datetime.fromisoformat(operation.transaction_date or "")
         except ValueError:
             received_at = datetime.now(UTC)
-        parsed = parse_financial_message(sender, normalized_body, _aware(received_at))
+        if is_sensitive_authentication_message(normalized_body):
+            unresolved_ids.append(operation.id)
+            continue
+        parsed = parse_financial_message(sender, body or normalized_body, _aware(received_at))
         detected_amount = parsed.amount if parsed is not None else amount_from_evidence(
             operation.source_text, operation.description,
         )
@@ -774,7 +785,7 @@ def repair_specific_mobile_operations(
             operation.confidence = parsed.confidence
             operation.source_text = parsed.source_text
         elif operation.currency is None:
-            operation.currency = currency_from(normalized_body)
+            operation.currency = currency_from(normalized_body, detected_amount)
         refreshed_ids.append(operation.id)
     db.commit()
     return {

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from app.mobile_bridge.senders import sender_category
 
 
-ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
+ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
 OTP_PATTERN = re.compile(
     r"(?:"
     r"\botp\b|"
@@ -27,11 +27,22 @@ OTP_PATTERN = re.compile(
 FINANCIAL_PATTERN = re.compile(r"transaction|purchase|payment|card|credit|debit|transfer|deposit|withdraw|balance|amount|sar|usd|distribution|profit|عملية|شراء|بيع|دفع|سداد|بطاقة|ائتمان|مدى|حوالة|تحويل|إيداع|ايداع|سحب|رصيد|مبلغ|خصم|مشتريات|رسوم|عمولة|راتب|توزيع|استلام", re.I)
 INFORMATIONAL_PATTERN = re.compile(
     r"(?:تم\s+استخدام|استخدامك?|استهلاك).{0,35}(?:%|بالمئة|بالمائة).{0,45}(?:الحد\s+الائتماني|حد\s+البطاقة)|"
-    r"(?:you(?:'ve| have)?\s+used|usage).{0,35}(?:%|percent).{0,45}(?:credit\s+limit|card\s+limit)",
+    r"(?:you(?:'ve| have)?\s+used|usage).{0,35}(?:%|percent).{0,45}(?:credit\s+limit|card\s+limit)|"
+    r"^\s*(?:(?:إ?شعار|اشعار)\s*[:：]\s*)?(?:رصيد\s+غير\s+كاف|insufficient\s+(?:funds|balance))",
     re.I,
 )
 AMOUNT_PATTERN = re.compile(r"(?:amount|المبلغ|مبلغ(?:\s+ب(?:قيمة|مبلغ))?|بمبلغ|قيمة)\s*(?:(?:is|of)\s*)?(?::\s*)?(?:(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*)?([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)", re.I)
 CURRENCY_AMOUNT_PATTERN = re.compile(r"(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)\s*([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)|([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:SAR|SR(?![A-Za-z])|ر\.?س|ريال|USD|\$|⃁)", re.I)
+BALANCE_FIELD_PATTERN = re.compile(
+    r"\b(?:available\s+balance|remaining\s+(?:balance|limit)|balance\s*[:：])|"
+    r"(?:الرصيد\s+(?:المتاح|المتوفر|المتبقي)|الصرف\s+المتبقي)",
+    re.I,
+)
+PAYMENT_AMOUNT_PATTERN = re.compile(
+    r"(?:سداد\s+فاتورة|تسديد\s+فاتورة|\b(?:SADAD|bill)\s+payment\b)\s*[:：]?\s*"
+    r"(?:" + CURRENCY_AMOUNT_PATTERN.pattern + r")",
+    re.I,
+)
 BROKER_EXECUTED_AMOUNT_PATTERN = re.compile(
     r"(?:صافي\s+)?المبلغ\s+المنفذ\s*[:：]?\s*"
     r"([-+]?\s*\d[\d,]*(?:\.\d{1,2})?)\s*(?:ر\.?س|ريال|SAR)",
@@ -106,8 +117,11 @@ def classify(value: str) -> str:
     text = value.casefold()
     if re.search(r"reversal|reversed|refund|عكس شراء|استرجاع مبلغ", text):
         return "Unclassified"
-    if re.search(r"cashback|استرداد نقدي|استرجاع نقدي", text):
+    transaction_text = re.sub(r"\b(?:visa|mastercard)\s+cash\s*back\b", "", text)
+    if re.search(r"cashback|استرداد نقدي|استرجاع نقدي", transaction_text):
         return "Income"
+    if PAYMENT_AMOUNT_PATTERN.search(text):
+        return "Expense"
     if re.search(r"term deposit|fixed deposit|وديعة|مرابحة", text):
         return "Deposit"
     if re.search(r"credit card.{0,20}(?:payment|bill|settlement)|(?:سداد|تسديد).{0,40}بطاقة|بطاقة.{0,40}(?:سداد|تسديد)", text):
@@ -137,15 +151,32 @@ def classify(value: str) -> str:
     return "Unclassified"
 
 
-def currency_from(value: str) -> str | None:
+def _currency_codes(value: str) -> set[str]:
+    codes = set()
     if re.search(r"USD|\$", value, re.I):
-        return "USD"
+        codes.add("USD")
     if re.search(r"SAR|SR(?![A-Za-z])|ر\.?س|ريال|⃁", value, re.I):
-        return "SAR"
-    return None
+        codes.add("SAR")
+    return codes
+
+
+def currency_from(value: str, amount: Decimal | None = None) -> str | None:
+    """Use the currency attached to the selected amount, not another field."""
+    value = BALANCE_FIELD_PATTERN.split(value, maxsplit=1)[0]
+    if amount is not None:
+        matched_codes: set[str] = set()
+        for match in CURRENCY_AMOUNT_PATTERN.finditer(value):
+            token = (match.group(1) or match.group(2)).replace(" ", "").replace(",", "")
+            if Decimal(token) == amount:
+                matched_codes.update(_currency_codes(match.group(0)))
+        if matched_codes:
+            return next(iter(matched_codes)) if len(matched_codes) == 1 else None
+    codes = _currency_codes(value)
+    return next(iter(codes)) if len(codes) == 1 else None
 
 
 def amount_from(value: str) -> Decimal | None:
+    value = BALANCE_FIELD_PATTERN.split(value, maxsplit=1)[0]
     # Bank purchase messages often contain the purchase, fee and available
     # balance in the same SMS.  Prefer the number attached to the transaction
     # verb instead of rejecting the message as ambiguous or selecting a fee.
@@ -155,6 +186,7 @@ def amount_from(value: str) -> Decimal | None:
     # fees, statement totals, or available balances later in the SMS.
     primary = (
         BROKER_EXECUTED_AMOUNT_PATTERN.search(value)
+        or PAYMENT_AMOUNT_PATTERN.search(value)
         or TRANSFER_CURRENCY_AMOUNT_PATTERN.search(value)
         or TRANSACTION_CURRENCY_AMOUNT_PATTERN.search(value)
         or TRANSACTION_AMOUNT_CURRENCY_PATTERN.search(value)
@@ -162,7 +194,10 @@ def amount_from(value: str) -> Decimal | None:
     )
     if primary is not None:
         try:
-            return Decimal(primary.group(1).replace(" ", "").replace(",", ""))
+            token = primary.group(1)
+            if token is None and primary.re is PAYMENT_AMOUNT_PATTERN:
+                token = primary.group(2)
+            return Decimal(token.replace(" ", "").replace(",", ""))
         except (InvalidOperation, AttributeError):
             pass
     matches = [match.group(1) for match in AMOUNT_PATTERN.finditer(value)]
@@ -197,6 +232,8 @@ def amount_from_evidence(source_text: str | None, description: str | None) -> De
     elif description:
         candidates.append(description)
     for candidate in candidates:
+        if is_sensitive_authentication_message(candidate) or is_informational_message(candidate):
+            continue
         detected = amount_from(normalize(candidate))
         if detected is not None:
             return detected
@@ -274,7 +311,7 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
             amount = (quantity * price * contract_size).quantize(Decimal("0.0001"))
     if operation_type == "Unclassified" and amount is None:
         return None
-    currency = currency_from(clean_body)
+    currency = currency_from(clean_body, amount)
     # Prefer an explicitly masked card number.  Some Arabic payment messages
     # put the transaction amount immediately after the word "بطاقة", which
     # must not be mistaken for the card's last four digits.

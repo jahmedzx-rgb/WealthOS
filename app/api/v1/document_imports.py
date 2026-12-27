@@ -4,7 +4,7 @@ import math
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, not_, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database.engine import get_db
@@ -290,17 +290,15 @@ def pending_operations_page(
         pending = pending.filter(ImportedOperation.amount.is_(None))
     complete_evidence = and_(
         ImportedOperation.amount.is_not(None),
-        ImportedOperation.transaction_date.is_not(None),
+        ImportedOperation.amount > 0,
+        func.trim(func.coalesce(ImportedOperation.currency, "")) != "",
+        func.trim(func.coalesce(ImportedOperation.transaction_date, "")) != "",
         ImportedOperation.operation_type != "Unclassified",
     )
     if verification == "complete":
         pending = pending.filter(complete_evidence)
     elif verification == "review":
-        pending = pending.filter(or_(
-            ImportedOperation.amount.is_(None),
-            ImportedOperation.transaction_date.is_(None),
-            ImportedOperation.operation_type == "Unclassified",
-        ))
+        pending = pending.filter(not_(complete_evidence))
     if message and message.strip():
         pending = pending.filter(ImportedOperation.description.ilike(f"%{message.strip()}%"))
     if reference and reference.strip():

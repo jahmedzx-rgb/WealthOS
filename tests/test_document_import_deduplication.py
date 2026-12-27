@@ -137,6 +137,7 @@ def test_pending_operations_page_returns_only_requested_rows_and_totals():
             operation_type="Expense",
             description=f"Message {index}",
             amount=Decimal(index),
+                currency="SAR",
             transaction_date=f"2026-11-{index:02d}T10:00",
             confidence=90,
             source_text=f"Message {index}",
@@ -165,7 +166,8 @@ def test_pending_operations_page_filters_the_entire_queue_before_pagination():
     db.commit()
     batch = ImportBatch(user_id=user.id, filename="phone.xml", file_size=100, file_type="application/xml")
     batch.operations = [
-        ImportedOperation(operation_type="Income", description="External salary", amount=Decimal("500"), transaction_date="2026-11-04T10:00", confidence=90, source_text="External salary", status="PENDING"),
+        ImportedOperation(operation_type="Income", description="External salary", amount=Decimal("500"), currency="SAR", transaction_date="2026-11-04T10:00", confidence=90, source_text="External salary", status="PENDING"),
+        ImportedOperation(operation_type="Income", description="Unknown currency", amount=Decimal("500"), transaction_date="2026-11-04T10:00", confidence=90, source_text="Unknown currency", status="PENDING"),
         ImportedOperation(operation_type="Income", description="Older income", amount=Decimal("200"), transaction_date="2026-11-01T10:00", confidence=90, source_text="Older income", status="PENDING"),
         ImportedOperation(operation_type="Expense", description="Store purchase", amount=Decimal("25"), transaction_date="2026-11-04T11:00", confidence=90, source_text="Store purchase", status="PENDING"),
     ]

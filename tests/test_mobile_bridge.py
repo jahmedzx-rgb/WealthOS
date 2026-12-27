@@ -177,7 +177,7 @@ def test_purge_removes_legacy_sensitive_rows_but_keeps_transaction_references():
 
 
 def test_financial_parser_is_sender_agnostic_for_approved_institutions():
-    for sender in ("SNB", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD"):
+    for sender in ("SNB", "Jazira", "SNB-Capital", "anb", "SAB", "BSF", "alinma", "AlRajhiBank", "EmiratesNBD"):
         parsed = parse_financial_message(
             sender,
             "Purchase amount SAR 25.00 using card 7304",
@@ -186,6 +186,27 @@ def test_financial_parser_is_sender_agnostic_for_approved_institutions():
         assert parsed is not None, sender
         assert parsed.operation_type == "Expense"
         assert parsed.amount == Decimal("25.00")
+
+
+def test_bill_payment_prefers_its_amount_over_fees_balance_and_card_brand():
+    parsed = parse_financial_message(
+        "SAB",
+        "سداد فاتورة SAR ۵٬۷۰۰٫۰۰ للمفوتر | رسوم USD 1.00 | بطاقة Visa Cashback | الرصيد المتاح USD 0.00",
+        datetime(2026, 11, 3, tzinfo=UTC),
+    )
+    assert parsed is not None
+    assert parsed.operation_type == "Expense"
+    assert parsed.amount == Decimal("5700.00")
+    assert parsed.currency == "SAR"
+
+
+def test_remaining_balance_does_not_supply_a_missing_transaction_amount():
+    parsed = parse_financial_message(
+        "Jazira", "شراء من البطاقة | الرصيد المتاح SAR 500.00",
+        datetime(2026, 11, 3, tzinfo=UTC),
+    )
+    assert parsed is not None
+    assert parsed.amount is None
 
 
 def test_alrajhi_incoming_transfer_reads_sr_amount_and_currency():
