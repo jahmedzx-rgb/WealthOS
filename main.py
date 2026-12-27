@@ -43,6 +43,7 @@ async def lifespan(_app: FastAPI):
         reconcile_aramco_january_opening,
     )
     from app.core.wadaie_queue_reconciliation import reconcile_statement_verified_wadaie_queue
+    from app.core.jazira_statement_reconciliation import reconcile_jazira_statement
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -77,6 +78,15 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 db.rollback()
                 logging.getLogger("uvicorn.error").exception("Aramco statement reconciliation rolled back")
+            try:
+                jazira_entries = reconcile_jazira_statement(db)
+                if jazira_entries:
+                    logging.getLogger("uvicorn.error").info(
+                        "Aljazira statement reconciliation committed: %d journals", len(jazira_entries),
+                    )
+            except Exception:
+                db.rollback()
+                logging.getLogger("uvicorn.error").exception("Aljazira statement reconciliation rolled back")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
