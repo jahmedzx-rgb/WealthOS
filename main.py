@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     from app.core.jazira_statement_reconciliation import reconcile_jazira_statement
     from app.core.d360_statement_reconciliation import reconcile_d360_statement_drafts
     from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
+    from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -116,6 +117,14 @@ async def lifespan(_app: FastAPI):
                 logging.getLogger("uvicorn.error").info("Approved bank review completed: %s", changes)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Approved bank review interrupted")
+        try:
+            capital_review = reconcile_approved_capital_and_transfers(engine)
+            changes = {operation_id: result for operation_id, result in capital_review.items()
+                       if result[0] != "already_reviewed"}
+            if changes:
+                logging.getLogger("uvicorn.error").info("Approved capital and transfer review: %s", changes)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Approved capital and transfer review interrupted")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from app.mobile_bridge.senders import sender_category
+from app.mobile_bridge.senders import sender_category, sender_group
 
 
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
@@ -281,6 +281,60 @@ def trade_metadata(value: str) -> str | None:
     return " | ".join(parts)
 
 
+@dataclass(frozen=True)
+class SnbCapitalExecution:
+    order: str
+    portfolio: str
+    symbol: str
+    side: str
+    quantity: Decimal
+    price: Decimal
+    commission: Decimal | None
+    vat: Decimal | None
+    partial: bool
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.portfolio, self.order
+
+    def metadata(self) -> str:
+        fields = [
+            f"side={self.side}", f"symbol={self.symbol}",
+            f"quantity={self.quantity:f}", f"price={self.price:f}",
+            f"order={self.order}", f"portfolio_last4={self.portfolio[-4:]}",
+            f"execution={'PARTIAL' if self.partial else 'FINAL'}",
+        ]
+        if self.commission is not None:
+            fields.append(f"commission={self.commission:f}")
+        if self.vat is not None:
+            fields.append(f"commission_vat={self.vat:f}")
+        return " | ".join(fields)
+
+
+def snb_capital_execution(sender: str, body: str) -> SnbCapitalExecution | None:
+    if sender_group(sender) != "snbcapital":
+        return None
+    text = normalize(body)
+    order = re.search(r"تم\s+تنفيذ\s+أمر\s+(شراء|بيع)\s+رقم\s*[:.]?\s*(\d{8,24})", text)
+    portfolio = re.search(r"(?:رقم\s+)?المحفظة\s*[:：]?\s*(\d{5,24})", text)
+    symbol = re.search(r"(?:للرمز|الرمز)\s*[:：]?\s*(\d{4})(?!\d)", text)
+
+    def decimal_field(label: str) -> Decimal | None:
+        match = re.search(label + r"\s*[:：]?\s*(\d[\d,]*(?:\.\d+)?)", text)
+        return Decimal(match[1].replace(",", "")) if match else None
+
+    quantity = decimal_field(r"(?:ال)?كمية(?:\s+المنفذة)?")
+    price = decimal_field(r"سعر\s*التنفيذ")
+    if not order or not portfolio or not symbol or not quantity or not price:
+        return None
+    return SnbCapitalExecution(
+        order=order[2], portfolio=portfolio[1], symbol=symbol[1],
+        side="BUY" if order[1] == "شراء" else "SELL", quantity=quantity, price=price,
+        commission=decimal_field(r"(?:ال)?عمولة"), vat=decimal_field(r"ضريبة\s+القيمة\s+المضافة"),
+        partial=bool(re.search(r"تنفيذ\s+جزئي|تم\s+تنفيذ\s+جزء", text)),
+    )
+
+
 def parse_financial_message(sender: str, body: str, received_at: datetime) -> ParsedFinancialMessage | None:
     # Keep the exact sender ID visible in Google Messages. Categorization and
     # alias matching are separate metadata and must never rename the evidence.
@@ -303,7 +357,10 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     # an earlier partial notification as well would double-count the order.
     if re.search(r"\bPartially Filled\b", clean_body, re.I):
         return None
-    operation_type = classify(clean_body)
+    execution = snb_capital_execution(raw_sender, clean_body)
+    operation_type = "Trade" if execution else classify(clean_body)
+    if sender_group(raw_sender) == "snbcapital" and execution is None and "cash dividends" in clean_body.lower():
+        operation_type = "Income"
     amount = detected_amount
     # Saudi broker notifications already provide the exact net/gross executed
     # cash after commission and VAT. Prefer it over quantity x price.
@@ -334,7 +391,7 @@ def parse_financial_message(sender: str, body: str, received_at: datetime) -> Pa
     # as received from the phone. Never rewrite or paraphrase the SMS body.
     source_text = f"{local_time.isoformat(timespec='minutes')} | {raw_sender} | {sender_category(sender)} | {raw_body}"
     description = f"{raw_sender} · {raw_body}"
-    if operation_type == "Trade" and (metadata := trade_metadata(clean_body)):
+    if operation_type == "Trade" and (metadata := execution.metadata() if execution else trade_metadata(clean_body)):
         description = f"{description} | {metadata}"
     return ParsedFinancialMessage(
         operation_type=operation_type,

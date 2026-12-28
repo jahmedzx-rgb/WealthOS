@@ -124,18 +124,22 @@ def _process(db, operation_id, kind, fingerprint):
     return ("ignored", None) if entry is None else ("posted", entry.id)
 
 
-def reconcile_approved_bank_queue(database_engine):
+def run_approved_queue(database_engine, reviewed, process):
     results = {}
-    for operation_id, (kind, fingerprint) in _REVIEWED.items():
+    for operation_id, (instructions, fingerprint) in reviewed.items():
         try:
             # Posting services keep their ordinary commit and validation calls.
             # This outer transaction binds the journal and review status atomically.
             with database_engine.begin() as connection:
                 with AccountingSession(bind=connection, autoflush=False, join_transaction_mode="rollback_only") as db:
-                    results[operation_id] = _process(db, operation_id, kind, fingerprint)
+                    results[operation_id] = process(db, operation_id, instructions, fingerprint)
         except (ValueError, PeriodClosedError) as exc:
             logging.getLogger("uvicorn.error").warning(
                 "Approved bank draft %d left pending: %s", operation_id, exc,
             )
             results[operation_id] = ("blocked", None)
     return results
+
+
+def reconcile_approved_bank_queue(database_engine):
+    return run_approved_queue(database_engine, _REVIEWED, _process)

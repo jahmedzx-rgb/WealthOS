@@ -265,6 +265,12 @@ class DistributionTrackingService:
         repaired = 0
         received_total = Decimal("0.00")
         for item, security, portfolio in rows:
+            broker_reference = f"broker-dividend:{portfolio.id}:{security.id}:{item.payment_date}"
+            if self.db.query(JournalEntry.id).filter_by(
+                user_id=self.user_id, related_reference=broker_reference,
+            ).first():
+                item.status = "RECEIVED"
+                continue
             reference = f"{security.symbol}·distribution:{item.id}"
             existing = self.db.query(JournalEntry).filter(
                 JournalEntry.user_id == self.user_id,

@@ -28,6 +28,8 @@ class TransferService:
     def execute(
         self,
         request: TransferRequest,
+        *,
+        auto_commit: bool = True,
     ):
         closed_source = request.closed_source_last4
         closed_destination = request.closed_destination_last4
@@ -217,5 +219,6 @@ class TransferService:
             from_portfolio.cash_balance -= request.amount
         if to_portfolio:
             to_portfolio.cash_balance += request.amount
-        self.db.commit()
+        if auto_commit:
+            self.db.commit()
         return entry

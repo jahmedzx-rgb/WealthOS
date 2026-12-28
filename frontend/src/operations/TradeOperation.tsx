@@ -29,7 +29,8 @@ import { optionContractFromTradeText } from '../utils/optionContract'
 
 function matchImportedSecurity(text: string, securities: SecurityLookup[]) {
   const explicitSymbol = (
-    text.match(/\bsymbol\s*[:=]\s*([A-Z0-9.^_-]+)/i)?.[1]
+    text.match(/(?:للرمز|الرمز)\s*[:：]?\s*(\d{4})(?!\d)/u)?.[1]
+    ?? text.match(/\bsymbol\s*[:=]\s*([A-Z0-9.^_-]+)/i)?.[1]
     ?? text.match(/\b(?:buy|sell)\s+order\s+for\s+([A-Z0-9.^_-]+)/i)?.[1]
   )?.toUpperCase()
 
@@ -121,6 +122,21 @@ export default function TradeOperation() {
   const selectedBroker=brokers.find(item=>item.id===Number(brokerId))
   const selectedSecurity=securities.find(item=>item.id===Number(securityId))
   const importedText=imported.draft?`${imported.draft.description} ${imported.draft.source_text}`:''
+  const isSnbCapital=/^SNB[ -]?Capital\s*·/i.test(imported.draft?.description??'')
+  const brokerNumber=(pattern:RegExp)=>{
+    const value=importedText.match(pattern)?.[1]
+    return value===undefined?null:Number(value.replace(/,/g,''))
+  }
+  const smsFee=brokerNumber(/\bcommission=([\d,.]+)/)
+    ?? brokerNumber(/(?:ال)?عمولة\s*[:：]?\s*([\d,.]+)/u)
+  const smsVat=brokerNumber(/\bcommission_vat=([\d,.]+)/)
+    ?? brokerNumber(/ضريبة\s*القيمة\s+المضافة\s*[:：]?\s*([\d,.]+)/u)
+  const smsQuantity=brokerNumber(/\bquantity=([\d,.]+)/)
+    ?? brokerNumber(/الكمية(?:\s+المنفذة)?\s*[:：]?\s*([\d,.]+)/u)
+  const smsPrice=brokerNumber(/\bprice=([\d,.]+)/)
+    ?? brokerNumber(/سعر\s+التنفيذ\s*[:：]?\s*([\d,.]+)/u)
+  const usesSmsFees=isSnbCapital&&!priceIncludesFees&&smsFee!==null&&smsVat!==null
+    && Number(quantity)===smsQuantity&&Number(price)===smsPrice
   const importedOption=optionContractFromTradeText(importedText)
   const contractMultiplier=selectedSecurity?.security_type==='OPTION'||importedOption?100:1
   const enteredTradeValue=Number(quantity||0)*Number(price||0)*contractMultiplier
@@ -131,11 +147,11 @@ export default function TradeOperation() {
   const netTradeValue=priceIncludesFees&&combinedFeeRate>0?enteredTradeValue/(1+combinedFeeRate):enteredTradeValue
   const effectiveUnitPrice=Number(quantity)>0?netTradeValue/(Number(quantity)*contractMultiplier):Number(price||0)
   const roundMoney=(value:number)=>Math.round((value+Number.EPSILON)*100)/100
-  const baseCommission=roundMoney(netTradeValue*feeRate)
-  const commissionTax=roundMoney(netTradeValue*taxableFeeRate*vatRate)
+  const baseCommission=usesSmsFees?smsFee:roundMoney(netTradeValue*feeRate)
+  const commissionTax=usesSmsFees?smsVat:roundMoney(netTradeValue*taxableFeeRate*vatRate)
   const calculatedCommission=baseCommission+commissionTax
-  const commission=quantity&&price&&selectedBroker?.commission_rate!=null&&selectedBroker?.commission_tax_rate!=null?calculatedCommission.toFixed(2):''
-  const totalValue=priceIncludesFees?enteredTradeValue:netTradeValue+calculatedCommission
+  const commission=quantity&&price&&(usesSmsFees||(selectedBroker?.commission_rate!=null&&selectedBroker?.commission_tax_rate!=null))?calculatedCommission.toFixed(2):''
+  const totalValue=priceIncludesFees?enteredTradeValue:netTradeValue+(side==='SELL'?-calculatedCommission:calculatedCommission)
   const selectedPortfolio=portfolios.find(item=>item.id===Number(portfolioId))
   const requiredCash=totalValue
   const insufficientCash=!financial.data?.allow_negative_balances_for_history_import&&side==='BUY'&&Boolean(portfolioId)&&requiredCash>(selectedPortfolio?.cash_balance??0)
@@ -191,8 +207,8 @@ export default function TradeOperation() {
     setSide(/\bsell\b|بيع/i.test(text)?'SELL':'BUY')
     const importedDate=toLocalDateTime(imported.draft.transaction_date)
     if(importedDate)setTradeDate(importedDate)
-    const quantityMatch=text.match(/(?:quantity|qty|كمية)\s*[:=]?\s*(\d+(?:\.\d+)?)/i)??text.match(/(\d+(?:\.\d+)?)\s*(?:shares?|units?|سهم|وحدة)/i)
-    const priceMatch=text.match(/(?:price|سعر)\s*[:=@]?\s*(\d+(?:\.\d+)?)/i)??text.match(/@\s*(\d+(?:\.\d+)?)/)
+    const quantityMatch=text.match(/(?:quantity|qty|كمية(?:\s+المنفذة)?)\s*[:=]?\s*(\d+(?:\.\d+)?)/i)??text.match(/(\d+(?:\.\d+)?)\s*(?:shares?|units?|سهم|وحدة)/i)
+    const priceMatch=text.match(/(?:price|سعر(?:\s+التنفيذ)?)\s*[:=@]?\s*(\d+(?:\.\d+)?)/i)??text.match(/@\s*(\d+(?:\.\d+)?)/)
     if(quantityMatch)setQuantity(quantityMatch[1])
     if(priceMatch)setPrice(priceMatch[1])
     const security=matchImportedSecurity(text,securities)

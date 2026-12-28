@@ -16,6 +16,7 @@ from app.document_imports.expense_feedback import (
     learned_house_maid_transfers,
 )
 from app.document_imports.schemas import ImportBatchInput, ImportedOperationConfirmation, ImportedOperationTypeUpdate
+from app.document_imports.snb_capital_orders import reconcile_snb_capital_orders, source_execution
 from app.api.v1.account import current_user
 from app.core.models.user import User
 from app.mobile_bridge.parser import amount_from_evidence, currency_from, normalize
@@ -160,6 +161,10 @@ def serialize_batch(batch: ImportBatch, operations=None):
 
 
 def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    order_keys = {fill.key for item in request.operations if (fill := source_execution(item)) is not None}
+    if order_keys:
+        # Serialize order updates for this owner across phone syncs and backfills.
+        db.query(User.id).filter(User.id == user.id).with_for_update().one()
     confirmed = (db.query(ImportedOperation).join(ImportBatch).filter(ImportBatch.user_id == user.id, ImportedOperation.status == "CONFIRMED").all())
     confirmed_by_identity = {operation_identity(item): item for item in confirmed}
     user_batches = db.query(ImportBatch).filter(ImportBatch.user_id == user.id).all()
@@ -204,6 +209,13 @@ def save_batch(request: ImportBatchInput, db: Session = Depends(get_db), user: U
     for operation in new_operations:
         db.add(operation)
     db.flush()
+    if order_keys:
+        awaiting = (db.query(ImportedOperation).join(ImportBatch)
+                    .filter(ImportBatch.user_id == user.id, ImportBatch.status != "REMOVED",
+                            ImportedOperation.status == "AWAITING_FINAL").all())
+        operations_by_id = {item.id: item for item in [*confirmed, *pending, *awaiting, *refreshed_or_new]}
+        refreshed_batch_ids.update(reconcile_snb_capital_orders(operations_by_id.values(), order_keys))
+        db.flush()
     for prior_batch_id in refreshed_batch_ids:
         pending_count = db.query(ImportedOperation).filter(
             ImportedOperation.batch_id == prior_batch_id,
@@ -445,6 +457,8 @@ def confirm_operation(operation_id: int, request: ImportedOperationConfirmation,
         if operation.posting_reference == request.posting_reference:
             return {"id": operation.id, "status": operation.status, "posting_reference": operation.posting_reference}
         raise HTTPException(status_code=409, detail="This imported operation is already linked to another posted operation.")
+    if operation.status in {"AWAITING_FINAL", "DUPLICATE"} and source_execution(operation) is not None:
+        raise HTTPException(status_code=409, detail="Only the final execution notice can be confirmed.")
     operation.status = "CONFIRMED"
     operation.posting_reference = request.posting_reference.strip()
     operation.matched_entity_type = request.matched_entity_type

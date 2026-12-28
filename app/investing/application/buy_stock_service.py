@@ -45,6 +45,8 @@ class BuyStockService:
         price: Decimal,
         commission: Decimal,
         trade_date: datetime,
+        *,
+        auto_commit: bool = True,
     ):
         security = self.security_repository.get(
             security_id,
@@ -168,11 +170,11 @@ class BuyStockService:
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",
         )
 
-        self.db.commit()
-
-        self.db.refresh(trade)
-        self.db.refresh(position)
-        self.db.refresh(entry)
+        if auto_commit:
+            self.db.commit()
+            self.db.refresh(trade)
+            self.db.refresh(position)
+            self.db.refresh(entry)
 
         return {
             "trade": trade,

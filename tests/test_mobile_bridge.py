@@ -801,6 +801,30 @@ def test_snb_capital_arabic_sale_is_kept_as_a_trade():
     assert sold.currency == "SAR"
 
 
+def test_snb_capital_only_keeps_the_cumulative_final_notice_actionable():
+    from types import SimpleNamespace
+    from app.document_imports.snb_capital_orders import reconcile_snb_capital_orders, source_execution
+
+    template = (
+        "\u062a\u0645 \u062a\u0646\u0641\u064a\u0630 \u0623\u0645\u0631 \u0628\u064a\u0639 \u0631\u0642\u0645 012611110001106. {partial} "
+        "\u0644\u0644\u0631\u0645\u06324347 \u0627\u0644\u0643\u0645\u064a\u0629 \u0627\u0644\u0645\u0646\u0641\u0630\u0629 {quantity} \u0633\u0639\u0631\u0627\u0644\u062a\u0646\u0641\u064a\u0630 8.51 "
+        "\u0627\u0644\u0645\u062d\u0641\u0638\u0629 01124848145 \u0627\u0644\u0639\u0645\u0648\u0644\u0629: 0.17 \u0636\u0631\u064a\u0628\u0629 \u0627\u0644\u0642\u064a\u0645\u0629 \u0627\u0644\u0645\u0636\u0627\u0641\u0629 0.02"
+    )
+    rows = [
+        SimpleNamespace(id=i, batch_id=i, status="PENDING", manual_operation_type=None, source_text=None,
+                        description="SNB-Capital \u00b7" + " " + template.format(quantity=quantity, partial=partial))
+        for i, quantity, partial in [(1, 3, "\u062a\u0646\u0641\u064a\u0630 \u062c\u0632\u0626\u064a"), (2, 12, ""), (3, 12, "")]
+    ]
+    fill = source_execution(rows[0])
+    assert fill.partial and fill.symbol == "4347"
+    assert fill.commission == Decimal("0.17") and fill.vat == Decimal("0.02")
+    keys = {fill.key}
+    reconcile_snb_capital_orders(rows[:1], keys)
+    assert rows[0].status == "AWAITING_FINAL"
+    reconcile_snb_capital_orders(reversed(rows), keys)
+    assert [row.status for row in rows] == ["DUPLICATE", "PENDING", "DUPLICATE"]
+
+
 def test_abyan_occ_call_sale_uses_the_one_hundred_share_contract_multiplier():
     sold = parse_financial_message(
         "Abyan Trade",
