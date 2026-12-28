@@ -1,6 +1,6 @@
 """Apply the statement-reviewed brokerage and internal-transfer batch once."""
 
-from datetime import UTC, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import or_
@@ -21,6 +21,7 @@ from app.investing.models.portfolio import Portfolio
 from app.investing.models.security import Security
 from app.investing.models.trade import Trade
 from app.investing.services.saudi_security_catalog import SAUDI_SECURITY_CATALOG
+from app.mobile_bridge.parser import amount_from_evidence
 
 
 _REVIEWED = {
@@ -50,7 +51,7 @@ _REVIEWED = {
     6150: (("transfer", 4, 3), "d9535544bce9a4e35d3522296457d5a8b2625e52fbbf61e4a317ff89ec4861e4"),
     6151: (("transfer", 4, 3), "b52616eae7bdc42c64caf4e458a403e875deb2b8497b54a4fb3d84156484466f"),
     6152: (("transfer", 4, 3), "8f6b8233e6b01bab06f52a33b5ae7f12396ce4df13d875bbc1769928738be76f"),
-    3270: (("bilad_distribution", "9403"), "45e47250eda9fa71611be6165acf626888a697efde9f55b84c23b2f2162aa674"),
+    3270: (("bilad_distribution", "9403"), None),
 }
 _BANKS = {2: ("SNB", "7304"), 3: ("SNB", "2305"), 4: ("D360", "6042"),
           10: ("BSF", "0202"), 16: ("NEO", "5500")}
@@ -81,17 +82,28 @@ def _process(db, operation_id, instructions, fingerprint):
     row = (db.query(ImportedOperation).join(ImportBatch)
            .filter(ImportBatch.user_id == user_id, ImportedOperation.id == operation_id)
            .with_for_update(of=ImportedOperation).one_or_none())
-    if row is None or row.amount is None or row.currency != "SAR" or not row.transaction_date:
+    if row is None or row.currency != "SAR" or not row.transaction_date:
         return "missing", None
     if row.status != "PENDING" or row.posting_reference is not None:
         return "already_reviewed", row.matched_entity_id
-    if _fingerprint(row) != fingerprint:
-        return "changed", None
     stamp = datetime.fromisoformat(row.transaction_date)
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=_SAUDI)
     start = datetime.combine(stamp.astimezone(_SAUDI).date(), time.min, _SAUDI)
     kind, *details = instructions
+    if kind == "bilad_distribution":
+        amount = Decimal("5.21")
+        evidence = " ".join(row.source_text.upper().split())
+        if (start.date() != date(2026, 10, 19)
+                or " | SNB-CAPITAL | " not in evidence
+                or "ALBILAD INVESTMENT COMPANY" not in evidence
+                or "NVN4 ALBISARI" not in evidence
+                or row.amount not in (None, Decimal("0"), amount)
+                or amount_from_evidence(row.source_text, row.description) != amount):
+            return "unverified_bilad_receipt", None
+        row.amount = amount
+    elif row.amount is None or _fingerprint(row) != fingerprint:
+        return "changed", None
     entity_type = "journal_entry"
     entity_id = None
     duplicate = _duplicate(db, user_id, row, start)
