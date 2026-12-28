@@ -48,6 +48,7 @@ async def lifespan(_app: FastAPI):
     from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.review_owner_capital_drafts import review_owner_capital_drafts
+    from app.core.reconcile_stc_reinvestment import reconcile_stc_reinvestment
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -126,6 +127,12 @@ async def lifespan(_app: FastAPI):
                 logging.getLogger("uvicorn.error").info("Approved capital and transfer review: %s", changes)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Approved capital and transfer review interrupted")
+        try:
+            with SessionLocal() as db:
+                reinvestment = reconcile_stc_reinvestment(db)
+            logging.getLogger("uvicorn.error").info("STC reinvestment reconciliation: %s", reinvestment)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("STC reinvestment reconciliation rolled back")
         try:
             with SessionLocal() as db:
                 capital_drafts = review_owner_capital_drafts(db)
