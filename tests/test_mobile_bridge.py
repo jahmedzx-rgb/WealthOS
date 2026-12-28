@@ -825,6 +825,57 @@ def test_snb_capital_only_keeps_the_cumulative_final_notice_actionable():
     assert [row.status for row in rows] == ["DUPLICATE", "PENDING", "DUPLICATE"]
 
 
+def test_capital_draft_review_is_scoped_to_the_verified_owner_and_preserves_posted_entries():
+    from app.accounting.models import JournalEntry
+    from app.core.models.entity import Entity
+    from app.core.review_owner_capital_drafts import review_owner_capital_drafts
+    from app.investing.models.broker import Broker
+    from app.investing.models.portfolio import Portfolio
+
+    with make_db() as db:
+        db.add_all([
+            User(id=1, email="owner@example.com", full_name="Owner"),
+            User(id=2, email="tester@example.com", full_name="Tester"),
+            BankAccount(id=2, user_id=1, bank_name="SNB", account_name="Payroll",
+                        account_identifier="7304", account_type="Checking"),
+            Entity(id=1, user_id=1, code="OWNER", name="Owner", entity_type="PERSON", base_currency_id=1),
+            Broker(id=1, user_id=1, code="SNBC", name="AlAhli Tadawul"),
+            Portfolio(id=10, code="PERSONAL", name="Saudi Stocks", entity_id=1, broker_id=1,
+                      portfolio_number="8145", base_currency_id=1, objective_id=1, strategy_id=1),
+            ImportBatch(id=1, user_id=1, filename="owner.sms", file_size=1),
+            ImportBatch(id=2, user_id=2, filename="tester.sms", file_size=1),
+            JournalEntry(id=11, user_id=1, description="Previously posted", related_reference="trade:9"),
+        ])
+        db.flush()
+        def draft(row_id, batch, order, partial=False, posted=False):
+            body = (f"تم تنفيذ أمر بيع رقم {order}. "
+                    f"{'تنفيذ جزئي' if partial else ''} للرمز4347 الكمية المنفذة {3 if partial else 12} "
+                    "سعرالتنفيذ 8.51 المحفظة 01124848145 العمولة: 0.17 ضريبة القيمة المضافة 0.02")
+            return ImportedOperation(
+                id=row_id, batch_id=batch, description=f"SNB-Capital · {body}", source_text="",
+                operation_type="Trade", status="CONFIRMED" if posted else "PENDING",
+                posting_reference="trade:9" if posted else None, confidence=96,
+            )
+
+        db.add_all([
+            draft(1, 1, "012611110001106", partial=True),
+            draft(2, 1, "012611110001106", posted=True),
+            draft(3, 2, "012611110001106", partial=True),
+            draft(4, 1, "012611110001107", partial=True),
+            draft(5, 1, "012611110001108"),
+        ])
+        db.commit()
+        result = review_owner_capital_drafts(db)
+        assert result["duplicates_archived"] == 1
+        assert result["finals_pending"] == 1 and result["awaiting_final"] == [4]
+        assert [db.get(ImportedOperation, i).status for i in range(1, 6)] == [
+            "DUPLICATE", "CONFIRMED", "PENDING", "AWAITING_FINAL", "PENDING",
+        ]
+        assert review_owner_capital_drafts(db)["duplicates_archived"] == 0
+        entry = db.query(JournalEntry).one()
+        assert (entry.id, entry.description, entry.related_reference) == (11, "Previously posted", "trade:9")
+
+
 def test_abyan_occ_call_sale_uses_the_one_hundred_share_contract_multiplier():
     sold = parse_financial_message(
         "Abyan Trade",
