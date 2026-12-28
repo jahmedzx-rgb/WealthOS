@@ -50,6 +50,7 @@ _REVIEWED = {
     6150: (("transfer", 4, 3), "d9535544bce9a4e35d3522296457d5a8b2625e52fbbf61e4a317ff89ec4861e4"),
     6151: (("transfer", 4, 3), "b52616eae7bdc42c64caf4e458a403e875deb2b8497b54a4fb3d84156484466f"),
     6152: (("transfer", 4, 3), "8f6b8233e6b01bab06f52a33b5ae7f12396ce4df13d875bbc1769928738be76f"),
+    3270: (("bilad_distribution", "9403"), "45e47250eda9fa71611be6165acf626888a697efde9f55b84c23b2f2162aa674"),
 }
 _BANKS = {2: ("SNB", "7304"), 3: ("SNB", "2305"), 4: ("D360", "6042"),
           10: ("BSF", "0202"), 16: ("NEO", "5500")}
@@ -155,8 +156,13 @@ def _process(db, operation_id, instructions, fingerprint):
         else:
             accounts = AccountResolver(db)
             reference = f"broker-dividend:{portfolio.id}:{security.id}:{start.date()}"
+            description = row.description[:255]
+            if kind == "bilad_distribution":
+                row.operation_type = "Income"
+                row.manual_operation_type = "Income"
+                description = "Albilad Saudi Sovereign Sukuk ETF distribution · Saudi Stocks"
             entry = LedgerService(db).post(
-                user_id=user_id, description=row.description[:255], transaction_date=stamp,
+                user_id=user_id, description=description, transaction_date=stamp,
                 related_reference=reference, lines=[
                     JournalLineInput(account_id=accounts.get_brokerage_cash_account().id, debit=row.amount),
                     JournalLineInput(account_id=accounts.get_dividend_income_account().id, credit=row.amount),
