@@ -7,7 +7,11 @@ import re
 from app.accounting.models import JournalEntry, JournalLine
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.schemas.expense import ExpenseRequest
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.account_resolver import AccountResolver
+from app.accounting.services.card_statement_service import aware
 from app.accounting.services.expense_service import ExpenseService
+from app.accounting.services.ledger_service import LedgerService
 from app.core.approved_bank_queue_reconciliation import _bank, run_approved_queue
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.parser import amount_from_evidence
@@ -64,10 +68,42 @@ def _post_purchase(db, operation_id, instructions, _fingerprint):
         return "possible_duplicate", possible_duplicate.id
 
     # The statements identify the merchants but do not specify expense categories.
-    entry = ExpenseService(db, anchor.user_id).execute(ExpenseRequest(
-        expense_account_code=5900, payment_credit_card_id=card.id,
-        amount=amount, transaction_date=timestamp, description=" ".join(draft.description.split())[:255],
-    ))
+    description = " ".join(draft.description.split())[:255]
+    baseline = aware(card.auto_statement_started_at) if card.auto_statement_started_at else None
+    balance_before = card.current_balance
+    adjustment_id = None
+    if baseline and purchase_date < baseline.astimezone(_SAUDI).date():
+        accounts = AccountResolver(db)
+        liability = accounts.get_by_code(2110)
+        opening = (db.query(JournalEntry).join(JournalLine)
+                   .filter(JournalEntry.user_id == anchor.user_id,
+                           JournalEntry.related_reference.in_((f"opening-credit-card:{card.id}", f"credit-card:{card.id}")),
+                           JournalLine.account_id == liability.id,
+                           JournalLine.credit == Decimal("99797.44")).one_or_none())
+        if (opening is None or card.auto_statement_opening_balance != Decimal("99797.44")
+                or baseline.astimezone(_SAUDI).date() != date(2026, 9, 10)
+                or aware(opening.transaction_date).astimezone(_SAUDI).date() != date(2026, 9, 10)):
+            return "unverified_opening_statement", None
+        ledger = LedgerService(db)
+        entry = ledger.post(
+            user_id=anchor.user_id, description=description, transaction_date=timestamp,
+            related_reference=f"credit-card-expense:{card.id}",
+            lines=[JournalLineInput(account_id=accounts.get_by_code(5900).id, debit=amount),
+                   JournalLineInput(account_id=liability.id, credit=amount)],
+        )
+        adjustment = ledger.post(
+            user_id=anchor.user_id, transaction_date=baseline,
+            description=f"SNB 1943 opening reconciliation for purchase {purchase_date} · JE-{entry.id}",
+            related_reference=f"opening-credit-card:{card.id}:purchase:{operation_id}",
+            lines=[JournalLineInput(account_id=liability.id, debit=amount),
+                   JournalLineInput(account_id=accounts.get_by_code(3150).id, credit=amount)],
+        )
+        adjustment_id = adjustment.id
+    else:
+        entry = ExpenseService(db, anchor.user_id).execute(ExpenseRequest(
+            expense_account_code=5900, payment_credit_card_id=card.id,
+            amount=amount, transaction_date=timestamp, description=description,
+        ))
     draft.amount = amount
     draft.status = "CONFIRMED"
     draft.posting_reference = entry.related_reference
@@ -77,8 +113,12 @@ def _post_purchase(db, operation_id, instructions, _fingerprint):
     db.flush()
     if not db.query(ImportedOperation.id).filter_by(batch_id=draft.batch_id, status="PENDING").first():
         draft.batch.status = "COMPLETED"
+    balance_unchanged = card.current_balance == balance_before
+    if adjustment_id is not None and not balance_unchanged:
+        raise ValueError("Historical purchase unexpectedly changed the card balance.")
+    result = {"expense": entry.id, "opening_reconciliation": adjustment_id, "balance_unchanged": balance_unchanged}
     db.commit()
-    return "posted", entry.id
+    return "posted", result
 
 
 def reconcile_approved_snb_card_purchases(engine):
