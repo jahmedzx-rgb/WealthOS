@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     from app.core.jazira_statement_reconciliation import reconcile_jazira_statement
     from app.core.d360_statement_reconciliation import reconcile_d360_statement_drafts
     from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
+    from app.core.approved_snb_card_purchases import reconcile_approved_snb_card_purchases
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.review_owner_capital_drafts import review_owner_capital_drafts
     from app.core.reconcile_stc_reinvestment import reconcile_stc_reinvestment
@@ -119,6 +120,15 @@ async def lifespan(_app: FastAPI):
                 logging.getLogger("uvicorn.error").info("Approved bank review completed: %s", changes)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Approved bank review interrupted")
+        try:
+            card_review = reconcile_approved_snb_card_purchases(engine)
+            changes = {operation_id: result for operation_id, result in card_review.items()
+                       if result[0] != "already_reviewed"}
+            if changes:
+                logging.getLogger("uvicorn.error").info("Approved SNB 1943 purchases: %s", changes)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Approved SNB 1943 purchases interrupted")
+
         try:
             capital_review = reconcile_approved_capital_and_transfers(engine)
             changes = {operation_id: result for operation_id, result in capital_review.items()
