@@ -19,7 +19,7 @@ from app.security.local_lock import validate_session
 from app.security.web_auth import SESSION_COOKIE, csrf_is_valid, get_session
 from app.accounting.services.period_lock import PeriodClosedError
 from app.core.models.user import User
-from app.database.engine import SessionLocal
+from app.database.engine import SessionLocal, engine
 from app.core.balance_policy import historical_replay_allows_negative_balances
 
 
@@ -45,6 +45,7 @@ async def lifespan(_app: FastAPI):
     from app.core.wadaie_queue_reconciliation import reconcile_statement_verified_wadaie_queue
     from app.core.jazira_statement_reconciliation import reconcile_jazira_statement
     from app.core.d360_statement_reconciliation import reconcile_d360_statement_drafts
+    from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
@@ -107,6 +108,14 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 db.rollback()
                 logging.getLogger("uvicorn.error").exception("BSF draft amount repair rolled back")
+        try:
+            bank_review = reconcile_approved_bank_queue(engine)
+            changes = {operation_id: result for operation_id, result in bank_review.items()
+                       if result[0] in {"posted", "ignored"}}
+            if changes:
+                logging.getLogger("uvicorn.error").info("Approved bank review completed: %s", changes)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Approved bank review interrupted")
 
     tasks = [
         asyncio.create_task(month_end_snapshot_loop(), name="month-end-portfolio-snapshots"),
