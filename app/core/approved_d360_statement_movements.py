@@ -35,6 +35,21 @@ _REVIEWED = {
     4523: ("2026-10-11", "47908.83", "8206", "Wadaie", "4523"),
     8890: ("2026-10-15", "8.92", "8206", "Marafiq", "8890"),
 }
+_EXPECTED_JOURNALS = {
+    "0466": 777, "2838": 778, "4516": 779, "8525": 781, "3525": 653, "4529": 780,
+    "3535": 782, "4026": 783, "1056": 791, "2928": 793, "3533": 792, "4523": 794, "8890": 795,
+}
+_LABELS = {
+    "6042": ("6042", "d360 current"), "8206": ("8206", "sanabil", "d360 savings", "سنابل"),
+    "0202": ("0202", "fransi", "bsf", "الفرنسي"), "1001": ("1001", "alinma", "الإنماء"),
+    "Wadaie": ("wadaie", "ودائع"), "Marafiq": ("marafiq", "مرافق"),
+}
+
+
+def _names_parties(description, source, target):
+    caption = description.casefold()
+    return (any(label in caption for label in _LABELS[source])
+            and any(label in caption for label in _LABELS[target]))
 
 
 def _reference(trace, payee):
@@ -83,9 +98,11 @@ def _move(db, _operation_id, instructions, _fingerprint):
                       JournalEntry.transaction_date < start + timedelta(days=2),
                       ledger_amount == amount, Account.code.in_(lookup_codes)).all())
     candidates = [entry for entry in nearby if entry.related_reference not in other_references]
-    matching = [entry for entry in candidates if f"ref {trace}" in entry.description.casefold()
-                and source.casefold() in entry.description.casefold()
-                and target.casefold() in entry.description.casefold()]
+    matching = [entry for entry in candidates
+                if (entry.id == _EXPECTED_JOURNALS[trace] or f"ref {trace}" in entry.description.casefold())
+                and _names_parties(entry.description, source, target)
+                and ((entry.related_reference or "").startswith("account-transfer:") if target != "Marafiq"
+                     else (entry.related_reference or "").startswith("bank-expense:"))]
     if len(matching) == 1:
         return "matched_existing", matching[0].id
     # A Wadaie withdrawal on 6 October credited 6042 before the separate sweep
