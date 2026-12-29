@@ -12,6 +12,7 @@ from app.accounting.services.income_service import IncomeService
 from app.core.approved_bank_queue_reconciliation import _bank, run_approved_queue
 from app.core.models.user import User
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.investing.models.investment_platform import InvestmentPlatform
 from app.mobile_bridge.parser import amount_from_evidence, is_sensitive_authentication_message
 from app.mobile_bridge.senders import sender_group
 
@@ -31,6 +32,7 @@ _RENT = {
     4468: ("2026-04-09", "2026-04-12T09:57:38+03:00", None),
     6059: ("2026-10-23", "2026-10-27T02:44:34+03:00", 6086),
 }
+_AFAQ_DISTRIBUTION = {2636: ("2026-11-30T15:00:12+03:00", "44.95")}
 
 
 def _owner(db):
@@ -175,7 +177,61 @@ def _stamp_day(stamp):
     return (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)).astimezone(_SAUDI).date()
 
 
+def _afaq_distribution(db, operation_id, instructions, _fingerprint):
+    stamp_iso, value = instructions
+    uid = _owner(db)
+    if uid is None:
+        return "unverified_owner", None
+    draft = _draft(db, uid, operation_id)
+    if draft and (draft.status != "PENDING" or draft.posting_reference or draft.posted_at):
+        return "already_reviewed", draft.matched_entity_id
+    stamp = datetime.fromisoformat(stamp_iso)
+    day = stamp.astimezone(_SAUDI).date()
+    amount = Decimal(value)
+    if not _matches_notice(draft, "afaqcapital", day, amount, ("توزيعات نقدية", "مدفوع", "8820")):
+        return "unverified_afaq_notice", None
+    platform = (db.query(InvestmentPlatform)
+                .filter_by(user_id=uid, currency_code="SAR", is_active=True)
+                .filter(func.upper(InvestmentPlatform.code) == "AFAQ")
+                .with_for_update().one_or_none())
+    if platform is None:
+        return "unverified_afaq_wallet", None
+
+    accounts = AccountResolver(db)
+    start = datetime.combine(day, time.min, _SAUDI)
+    reference = f"investment-platform-income:{platform.id}:afaq-madfou:{day}"
+    booked = _receipts(db, uid, accounts.get_brokerage_cash_account().id, amount,
+                       start - timedelta(days=1), start + timedelta(days=2))
+    matching = [
+        entry for entry in booked
+        if _is_income(db, entry, accounts.get_dividend_income_account().id, amount)
+        and (entry.related_reference == reference
+             or (_stamp_day(entry.transaction_date) == day
+                 and any(marker in entry.description.casefold() for marker in ("afaq", "آفاق"))))
+    ]
+    if len(matching) == 1:
+        entry, result = matching[0], "linked"
+    elif booked:
+        return "possible_duplicate", [entry.id for entry in booked]
+    else:
+        before = platform.cash_balance
+        entry = IncomeService(db, uid).execute(IncomeRequest(
+            income_source="DIVIDEND", destination_account_code=1130,
+            destination_investment_platform_id=platform.id, amount=amount, transaction_date=stamp,
+            linked_source=reference, description="Afaq Capital · Madfou fund cash distribution",
+        ))
+        if platform.cash_balance != before + amount:
+            raise ValueError("Afaq distribution did not reconcile to platform cash.")
+        result = "posted"
+    _confirm(draft, entry)
+    db.commit()
+    return result, entry.id
+
+
 def reconcile_approved_non_card_receipts(engine):
     savings = run_approved_queue(engine, {key: (value, None) for key, value in _SANABIL.items()}, _sanabil)
     rent = run_approved_queue(engine, {key: (value, None) for key, value in _RENT.items()}, _rent)
-    return {**savings, **rent}
+    afaq = run_approved_queue(
+        engine, {key: (value, None) for key, value in _AFAQ_DISTRIBUTION.items()}, _afaq_distribution,
+    )
+    return {**savings, **rent, **afaq}
