@@ -49,7 +49,6 @@ async def lifespan(_app: FastAPI):
     from app.core.approved_non_card_transfers import reconcile_approved_non_card_transfers
     from app.core.approved_d360_statement_movements import reconcile_approved_d360_statement_movements
     from app.core.approved_non_card_receipts import reconcile_approved_non_card_receipts
-    from app.core.owner_review_queue_count import owner_review_queue_count
     from app.core.approved_snb_card_purchases import reconcile_approved_snb_card_purchases
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.review_owner_capital_drafts import review_owner_capital_drafts
@@ -180,13 +179,6 @@ async def lifespan(_app: FastAPI):
             logging.getLogger("uvicorn.error").info("Owner capital draft review: %s", capital_drafts)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Owner capital draft review interrupted")
-        try:
-            with SessionLocal() as count_db:
-                queue_count = owner_review_queue_count(count_db)
-            logging.getLogger("uvicorn.error").info("Owner review queue count: %s", queue_count)
-        except Exception:
-            logging.getLogger("uvicorn.error").exception("Owner review queue count interrupted")
-
 
 
     tasks = [
