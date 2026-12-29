@@ -22,7 +22,8 @@ _SETTLED = re.compile(
     re.I,
 )
 _DECLINED = re.compile(
-    r"تم\s+رفض|(?:عملية|عمليه|معاملة|شراء|سداد|دفع|تحويل|حوالة|طلب).{0,26}مرفوض"
+    r"^(?:(?:notification|alert|warning)\s*[:：]?\s*)?insufficient\s+(?:funds|balance)\b"
+    r"|تم\s+رفض|(?:عملية|عمليه|معاملة|شراء|سداد|دفع|تحويل|حوالة|طلب).{0,26}مرفوض"
     r"|(?:لم|لن)\s+(?:يتم|تتم)\s+(?:تنفيذ|عملية|خصم|تحويل|سداد)"
     r"|(?:تعذ[رّ]+|فشل|فشلت|رفض).{0,35}(?:عملية|العملية|شراء|سداد|دفع|حوالة|تحويل|محاولة)"
     r"|\b(?:declined|failed|unsuccessful|rejected)\b.{0,30}\b(?:purchase|transaction|transfer|payment|withdrawal)\b"

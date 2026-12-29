@@ -59,6 +59,7 @@ def test_historical_review_excludes_notices_and_preserves_executed_movements():
     assert historical_exclusion_reason("رمز الدخول المؤقت 123456 لا تشاركه") == "authentication"
     assert historical_exclusion_reason("لم يتم تنفيذ عملية شراء بمبلغ 125 ريال") == "declined"
     assert historical_exclusion_reason("Purchase of SAR 125 was declined") == "declined"
+    assert historical_exclusion_reason("Notification\nInsufficient funds\nTransaction POS Purchase\nAmount 125") == "declined"
     assert historical_exclusion_reason("تم إصدار كشف حساب البطاقة لهذا الشهر") == "informational"
     assert historical_exclusion_reason("تم خصم مبلغ 5 ريال رسوم بعد رفض عملية شراء") is None
     assert historical_exclusion_reason("Incoming transfer SAR 150. Transaction code: 123456") is None
