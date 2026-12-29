@@ -47,6 +47,7 @@ async def lifespan(_app: FastAPI):
     from app.core.d360_statement_reconciliation import reconcile_d360_statement_drafts
     from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
     from app.core.approved_non_card_transfers import reconcile_approved_non_card_transfers
+    from app.core.approved_d360_statement_movements import reconcile_approved_d360_statement_movements
     from app.core.approved_non_card_receipts import reconcile_approved_non_card_receipts
     from app.core.approved_snb_card_purchases import reconcile_approved_snb_card_purchases
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
@@ -130,6 +131,15 @@ async def lifespan(_app: FastAPI):
                 logging.getLogger("uvicorn.error").info("Approved non-card transfers: %s", changes)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Approved non-card transfer review interrupted")
+        try:
+            d360_movements = reconcile_approved_d360_statement_movements(engine)
+            changes = {operation_id: result for operation_id, result in d360_movements.items()
+                       if result[0] != "already_reviewed"}
+            if changes:
+                logging.getLogger("uvicorn.error").info("Approved D360 October statement movements: %s", changes)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Approved D360 October statement review interrupted")
+
         try:
             receipts = reconcile_approved_non_card_receipts(engine)
             changes = {operation_id: result for operation_id, result in receipts.items()
