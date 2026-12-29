@@ -48,6 +48,7 @@ async def lifespan(_app: FastAPI):
     from app.core.approved_bank_queue_reconciliation import reconcile_approved_bank_queue
     from app.core.approved_non_card_transfers import reconcile_approved_non_card_transfers
     from app.core.approved_non_card_receipts import reconcile_approved_non_card_receipts
+    from app.core.audit_afaq_withdrawal import audit_afaq_withdrawal
     from app.core.approved_snb_card_purchases import reconcile_approved_snb_card_purchases
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.review_owner_capital_drafts import review_owner_capital_drafts
@@ -138,6 +139,13 @@ async def lifespan(_app: FastAPI):
                 logging.getLogger("uvicorn.error").info("Approved non-card receipts: %s", changes)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Approved non-card receipts interrupted")
+        try:
+            with SessionLocal() as audit_db:
+                withdrawal = audit_afaq_withdrawal(audit_db)
+            logging.getLogger("uvicorn.error").info("Afaq December withdrawal audit: %s", withdrawal)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Afaq December withdrawal audit interrupted")
+
 
 
         try:
