@@ -52,6 +52,7 @@ async def lifespan(_app: FastAPI):
     from app.core.approved_snb_card_purchases import reconcile_approved_snb_card_purchases
     from app.core.approved_capital_and_transfer_queue import reconcile_approved_capital_and_transfers
     from app.core.review_owner_capital_drafts import review_owner_capital_drafts
+    from app.core.review_owner_nonfinancial_messages import exclude_owner_nonfinancial_messages
     from app.core.reconcile_stc_reinvestment import reconcile_stc_reinvestment
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
@@ -179,6 +180,13 @@ async def lifespan(_app: FastAPI):
             logging.getLogger("uvicorn.error").info("Owner capital draft review: %s", capital_drafts)
         except Exception:
             logging.getLogger("uvicorn.error").exception("Owner capital draft review interrupted")
+        try:
+            with SessionLocal() as db:
+                excluded = exclude_owner_nonfinancial_messages(db)
+            logging.getLogger("uvicorn.error").info("Owner historical review exclusions: %s", excluded)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Owner historical review exclusions interrupted")
+
 
 
     tasks = [

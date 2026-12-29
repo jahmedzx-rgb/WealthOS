@@ -53,6 +53,19 @@ def test_arabic_bank_message_is_parsed_without_otp_content():
     assert parse_financial_message("SNB", "رمز التحقق 1234 لا تشاركه", datetime.now(UTC)) is None
 
 
+def test_historical_review_excludes_notices_and_preserves_executed_movements():
+    from app.core.review_owner_nonfinancial_messages import historical_exclusion_reason
+
+    assert historical_exclusion_reason("رمز الدخول المؤقت 123456 لا تشاركه") == "authentication"
+    assert historical_exclusion_reason("لم يتم تنفيذ عملية شراء بمبلغ 125 ريال") == "declined"
+    assert historical_exclusion_reason("Purchase of SAR 125 was declined") == "declined"
+    assert historical_exclusion_reason("تم إصدار كشف حساب البطاقة لهذا الشهر") == "informational"
+    assert historical_exclusion_reason("تم خصم مبلغ 5 ريال رسوم بعد رفض عملية شراء") is None
+    assert historical_exclusion_reason("Incoming transfer SAR 150. Transaction code: 123456") is None
+    assert historical_exclusion_reason("تم تنفيذ أمر بيع رقم 20260122001 الكمية المنفذة 3") is None
+    assert historical_exclusion_reason("شراء عبر نقاط البيع من المتجر") is None
+
+
 def test_bsf_arabic_credit_card_payment_wording_is_classified():
     body = "تسديد بطاقة ائتمانية بـ 2600.00 SAR بطاقة ائتمانية 4881* رقم حساب 0202* رصيد 3039.50 في04-11-26 17:38"
     parsed = parse_financial_message("BSF", body, datetime(2026, 11, 4, 17, 38, tzinfo=UTC))
