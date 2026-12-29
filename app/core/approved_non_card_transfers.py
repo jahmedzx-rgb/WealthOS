@@ -14,8 +14,11 @@ from app.mobile_bridge.senders import sender_group
 
 
 _SAUDI = timezone(timedelta(hours=3))
-_BANKS = {3: ("SNB", "2305"), 4: ("D360", "6042"), 12: ("albilad", "0001"),
-          13: ("alrajhi", "1168"), 16: ("NEO", "5500")}
+_BANKS = {2: ("SNB", "7304"), 3: ("SNB", "2305"), 4: ("D360", "6042"), 13: ("alrajhi", "1168")}
+_NEW_TRANSFERS = {
+    4150: (2, 3, "SNB 7304 to SNB 2305 · verified in both account statements"),
+    4340: (4, 13, "D360 6042 to Al Rajhi 1168 · bank statement ref 8260"),
+}
 # For links, the draft and journal must independently match their specific counterparty.
 # Entries without a journal ID are statement-confirmed transfers approved for posting.
 _PLAN = {
@@ -26,6 +29,7 @@ _PLAN = {
     4082: ("d360", "2026-02-17", "90.00", ("6042", "1168"), ("6042", "1168"), 1141),
     4089: ("d360", "2026-02-18", "68.00", ("6042", "1168"), ("6042", "1168"), 1142),
     4137: ("d360", "2026-02-25", "1050.00", ("6042", "1168"), ("6042", "1168"), 1135),
+    4150: ("snb", "2026-02-28", "5884.89", ("من 7304", "إلى 2305"), (), None),
     4162: ("d360", "2026-03-01", "1200.00", ("6042", "0001"), ("6042", "0001"), 1136),
     4163: ("d360", "2026-03-01", "4260.00", ("6042", "1168"), ("6042", "1168"), 1137),
     4340: ("d360", "2026-03-23", "1000.00", ("6042", "1168"), (), None),
@@ -112,7 +116,6 @@ def _process(db, operation_id, instructions, _fingerprint):
         _close_draft(db, draft, current)
         return "linked", entry_id
 
-    # D360 statement, page 30, outgoing transfer reference ending 8260.
     start = datetime.combine(day, time.min, _SAUDI)
     possible = (journal.join(JournalLine)
                 .filter(JournalEntry.transaction_date >= start - timedelta(days=1),
@@ -120,15 +123,16 @@ def _process(db, operation_id, instructions, _fingerprint):
                         JournalLine.debit == amount).first())
     if possible is not None:
         return "possible_duplicate", possible.id
-    src = _bank(db, 4, *_BANKS[4], uid)
-    dst = _bank(db, 13, *_BANKS[13], uid)
+    source_id, destination_id, description = _NEW_TRANSFERS[operation_id]
+    src = _bank(db, source_id, *_BANKS[source_id], uid)
+    dst = _bank(db, destination_id, *_BANKS[destination_id], uid)
     if src is None or dst is None:
         return "unverified_bank", None
     entry = TransferService(db, uid).execute(TransferRequest(
         from_account_code=1120, to_account_code=1120, from_bank_account_id=src.id,
         to_bank_account_id=dst.id, imported_operation_id=draft.id,
         amount=amount, transaction_date=stamp,
-        description="D360 6042 to Al Rajhi 1168 · bank statement ref 8260",
+        description=description,
     ), auto_commit=False)
     _close_draft(db, draft, entry)
     return "posted", entry.id
