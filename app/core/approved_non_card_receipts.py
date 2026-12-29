@@ -100,6 +100,15 @@ def _sanabil(db, _operation_id, instructions, _fingerprint):
     for entry in exact:
         if entry.related_reference == reference:
             return "already_reviewed", entry.id
+    confirmed = [
+        entry for entry in exact
+        if _is_income(db, entry, accounts.get_interest_income_account().id, amount)
+        and ((entry.related_reference or "").startswith(f"bank-income:{bank.id}:")
+             or "8206" in entry.description
+             or "sanabil" in entry.description.casefold())
+    ]
+    if len(confirmed) == 1:
+        return "matched_existing", confirmed[0].id
     if exact:
         return "possible_duplicate", [entry.id for entry in exact]
     entry = IncomeService(db, uid).execute(IncomeRequest(
