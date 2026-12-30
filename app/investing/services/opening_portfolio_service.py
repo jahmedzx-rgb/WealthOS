@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import UTC, datetime, time, timedelta, timezone
 from decimal import Decimal
 
@@ -8,8 +9,10 @@ from app.accounting.services.account_resolver import AccountResolver
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.accounting.services.ledger_service import LedgerService
 from app.investing.models.position import Position
+from app.investing.models.portfolio_valuation_snapshot import PortfolioValuationSnapshot
 from app.core.balance_policy import has_insufficient_balance
 from app.investing.models.security import Security
+from app.investing.models.trade import Trade
 from app.investing.services.market_price_service import MarketPriceService
 from app.investing.services.portfolio_service import PortfolioService
 
@@ -98,8 +101,15 @@ class OpeningPortfolioService:
         self.db.commit()
         return portfolio, recorded, entry
 
-    def correct(self, *, portfolio_id: int, cash_balance: Decimal, positions: list[dict], as_of_date: datetime):
+    def correct(self, *, portfolio_id: int, cash_balance: Decimal, positions: list[dict], as_of_date: datetime, statement_close: bool = False):
         portfolio = PortfolioService(self.db).get(portfolio_id, self.user_id)
+        close_date = as_of_date.date()
+        if statement_close:
+            if close_date.day != monthrange(close_date.year, close_date.month)[1]:
+                raise ValueError("Use the last day of the statement month.")
+            next_month = datetime.combine(close_date + timedelta(days=1), time.min)
+            if self.db.query(Trade.id).filter(Trade.portfolio_id == portfolio.id, Trade.trade_date >= next_month).first():
+                raise ValueError("This statement predates recorded trades. Reconcile the later trades first.")
         existing = {item.security_id: item for item in self.db.query(Position).filter(Position.portfolio_id == portfolio.id).all()}
         if not existing:
             raise ValueError("Record the opening portfolio balance before correcting it.")
@@ -109,6 +119,7 @@ class OpeningPortfolioService:
         investment_resolver = InvestmentAccountResolver(self.db)
         account_deltas: dict[int, Decimal] = {}
         seen: set[int] = set()
+        statement_positions = []
         for item in positions:
             security_id = int(item["security_id"])
             if security_id in seen:
@@ -136,9 +147,37 @@ class OpeningPortfolioService:
             else:
                 self.db.add(Position(portfolio_id=portfolio.id, security_id=security.id, quantity=quantity, average_cost=desired_cost / quantity / multiplier, fair_value=None))
             MarketPriceService(self.db).record(security.id, market_price, self._market_price_date(security, as_of_date))
+            if statement_close:
+                market_value = (quantity * market_price * multiplier).quantize(Decimal("0.01"))
+                statement_positions.append({
+                    "portfolio_id": portfolio.id, "portfolio_name": portfolio.name,
+                    "security_id": security_id, "symbol": security.symbol, "name": security.name,
+                    "security_type": security.security_type, "currency_code": security.currency_code,
+                    "quantity": float(quantity), "average_cost": float(desired_cost / quantity / multiplier),
+                    "total_cost": float(desired_cost), "total_cost_base": float(desired_cost),
+                    "market_price": float(market_price), "market_price_date": close_date.isoformat(),
+                    "market_value": float(market_value), "market_value_base": float(market_value),
+                    "unrealized_pl": float(market_value - desired_cost),
+                })
 
-        if set(existing) - seen:
+        if any(item.quantity != 0 for security_id, item in existing.items() if security_id not in seen):
             raise ValueError("Keep all existing positions when correcting the opening portfolio balance.")
+        if statement_close:
+            snapshot = self.db.query(PortfolioValuationSnapshot).filter_by(
+                user_id=self.user_id, portfolio_id=portfolio.id, valuation_date=close_date,
+            ).with_for_update().one_or_none()
+            if snapshot is None:
+                snapshot = PortfolioValuationSnapshot(user_id=self.user_id, portfolio_id=portfolio.id, valuation_date=close_date)
+                self.db.add(snapshot)
+            snapshot.positions_snapshot = statement_positions
+            snapshot.historical_portfolio_ids = [portfolio.id]
+            snapshot.positions_as_of_date = close_date
+            snapshot.positions_complete = True
+            snapshot.is_month_end = True
+            snapshot.market_value = sum((Decimal(str(row["market_value"])) for row in statement_positions), Decimal("0"))
+            snapshot.total_cost = sum((Decimal(str(row["total_cost"])) for row in statement_positions), Decimal("0"))
+            snapshot.total_return = snapshot.market_value - snapshot.total_cost
+            snapshot.recorded_at = datetime.now(UTC)
         cash_delta = cash_balance - portfolio.cash_balance
         portfolio.cash_balance = cash_balance
         lines: list[JournalLineInput] = []

@@ -20,6 +20,7 @@ from app.investing.models.portfolio_objective import PortfolioObjective
 from app.investing.models.portfolio_strategy import PortfolioStrategy
 from app.investing.models.security import Security
 from app.investing.services.opening_portfolio_service import OpeningPortfolioService
+from app.investing.services.portfolio_history_service import PortfolioHistoryService
 from app.accounting.services.financial_summary_service import FinancialSummaryService
 
 
@@ -115,9 +116,13 @@ def test_opening_portfolio_records_cost_and_cash_without_current_cash_flow():
 
     marafiq = Security(symbol="2083", name="MARAFIQ", security_type="STOCK", exchange="SAUDI_EXCHANGE", currency_code="SAR")
     mulkia = Security(symbol="4336", name="MULKIA REIT", security_type="REIT", exchange="SAUDI_EXCHANGE", currency_code="SAR")
-    db.add_all([marafiq, mulkia]); db.commit()
+    closed = Security(symbol="9990", name="Closed holding", security_type="STOCK", exchange="SAUDI_EXCHANGE", currency_code="SAR")
+    db.add_all([marafiq, mulkia, closed]); db.flush()
+    db.add(Position(portfolio_id=portfolio.id, security_id=closed.id, quantity=0, average_cost=1))
+    db.commit()
     _, correction = OpeningPortfolioService(db, 1).correct(
-        portfolio_id=portfolio.id, cash_balance=Decimal("1.22"), as_of_date=datetime.now(),
+        portfolio_id=portfolio.id, cash_balance=Decimal("1.22"), as_of_date=datetime(2026, 11, 30, 12),
+        statement_close=True,
         positions=[
             {"security_id": security.id, "quantity": Decimal("188"), "total_cost": Decimal("1095.83"), "market_price": Decimal("4.63")},
             {"security_id": marafiq.id, "quantity": Decimal("55"), "total_cost": Decimal("2787.83"), "market_price": Decimal("43.64")},
@@ -138,6 +143,10 @@ def test_opening_portfolio_records_cost_and_cash_without_current_cash_flow():
     assert allocation["STOCK"] > 0
     assert allocation["REIT"] > 0
     assert allocation["STOCK"] + allocation["REIT"] == Decimal("1")
+    month_end = PortfolioHistoryService(db).get_month_end(1, portfolio.id, 2026, 11)
+    assert month_end["positions_complete"]
+    assert month_end["total_cost"] == Decimal("5087.66")
+    assert {row["symbol"] for row in month_end["positions"]} == {"4700", "2083", "4336"}
 
 
 def test_opening_portfolio_supports_a_short_covered_call_with_contract_multiplier():

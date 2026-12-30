@@ -386,10 +386,11 @@ def record_in_kind_reward(
 
 
 @router.patch("/portfolios/{portfolio_id}/opening-balance")
-def correct_opening_portfolio_balance(portfolio_id: int, request: OpeningPortfolioRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def correct_opening_portfolio_balance(portfolio_id: int, request: OpeningPortfolioRequest, statement_close: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user)):
     try:
         portfolio, entry = OpeningPortfolioService(db, user.id).correct(portfolio_id=portfolio_id,
-            cash_balance=request.cash_balance, positions=[item.model_dump() for item in request.positions], as_of_date=request.as_of_date)
+            cash_balance=request.cash_balance, positions=[item.model_dump() for item in request.positions], as_of_date=request.as_of_date,
+            statement_close=statement_close)
     except ValueError as error:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(error)) from error

@@ -33,8 +33,8 @@ export function createPortfolio(input: { name: string; broker_id: number; portfo
 export function recordOpeningPortfolioBalance(portfolioId:number,input:{cash_balance:number;as_of_date:string;positions:Array<{security_id:number;quantity:number;total_cost:number;market_price:number}>}){
   return apiPost<{portfolio_id:number;positions_count:number;cash_balance:number;journal_entry_id:number}>(`/portfolios/${portfolioId}/opening-balance`,input)
 }
-export function correctOpeningPortfolioBalance(portfolioId:number,input:{cash_balance:number;as_of_date:string;positions:Array<{security_id:number;quantity:number;total_cost:number;market_price:number}>}){
-  return apiPatch<{portfolio_id:number;cash_balance:number;journal_entry_id:number}>(`/portfolios/${portfolioId}/opening-balance`,input)
+export function correctOpeningPortfolioBalance(portfolioId:number,input:{cash_balance:number;as_of_date:string;positions:Array<{security_id:number;quantity:number;total_cost:number;market_price:number}>}, statementClose = false){
+  return apiPatch<{portfolio_id:number;cash_balance:number;journal_entry_id:number}>(`/portfolios/${portfolioId}/opening-balance${statementClose ? '?statement_close=true' : ''}`,input)
 }
 
 export function recordInKindReward(portfolioId:number,input:{transaction_date:string;source_key:string;description:string;source_amount?:number;source_currency_code?:string;items:Array<{security_id:number;quantity:number;unit_cost:number;allocated_cost?:number}>}){
