@@ -8,6 +8,7 @@ from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.services.financial_summary_service import FinancialSummaryService
+from app.accounting.services.reporting_service import ReportingService
 from app.core.models.currency import Currency
 from app.core.models.entity import Entity
 from app.core.models.user import User
@@ -20,7 +21,7 @@ from app.investing.models.portfolio_strategy import PortfolioStrategy
 from app.investing.models.security import Security
 
 
-def test_us_distribution_is_converted_for_sar_accounting_but_retains_usd_detail():
+def test_us_distribution_and_trade_use_sar_for_accounting_and_preserve_activity_amounts():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
@@ -69,3 +70,22 @@ def test_us_distribution_is_converted_for_sar_accounting_but_retains_usd_detail(
     activity = next(item for item in summary["recent_activity"] if item["id"] == entry.id)
     assert activity["display_amount"] == converted
     assert activity["currency_code"] == "SAR"
+
+    investments = Account(code=1330, name="ETFs", account_type="ASSET", normal_balance="DEBIT")
+    trade = JournalEntry(user_id=user.id, description="Buy · QUSA", transaction_date=entry.transaction_date,
+                         related_reference=f"portfolio:{portfolio.id}:security:{security.id}")
+    db.add_all([investments, trade]); db.flush()
+    db.add_all([
+        JournalLine(journal_entry_id=trade.id, account_id=investments.id, debit=Decimal("10"), credit=Decimal("0")),
+        JournalLine(journal_entry_id=trade.id, account_id=cash.id, debit=Decimal("0"), credit=Decimal("10")),
+    ])
+    db.commit()
+
+    summary = FinancialSummaryService(db, user.id).get()
+    assert summary["available_cash"] == converted - Decimal("37.50")
+    assert next(item for item in summary["asset_breakdown"] if item["code"] == 1330)["balance"] == Decimal("37.50")
+    trade_activity = next(item for item in summary["recent_activity"] if item["id"] == trade.id)
+    assert trade_activity["cash_change"] == Decimal("-37.50")
+    assert trade_activity["display_amount"] == Decimal("-10")
+    assert trade_activity["currency_code"] == "USD"
+    assert ReportingService(db, user.id)._amount(Decimal("10"), trade) == Decimal("37.50")

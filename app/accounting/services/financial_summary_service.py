@@ -15,6 +15,7 @@ from app.accounting.bank_identifiers import mask_bank_account_identifier
 from app.accounting.models.deposit import Deposit
 from app.accounting.models.property_asset import PropertyAsset
 from app.accounting.models.month_close import MonthClose
+from app.accounting.services.portfolio_journal_currency import native_portfolio_journal_currency, portfolio_journal_currencies
 from app.accounting.services.card_statement_service import statement_view_from_rows
 from app.core.balance_policy import historical_replay_allows_negative_balances
 from app.investing.models.portfolio import Portfolio
@@ -49,8 +50,8 @@ class FinancialSummaryService:
         return item[1] if item else None
 
     def _accounting_amount(self, amount: Decimal, reference: str,
-                           metadata: dict[int, tuple[int, str]]) -> Decimal:
-        source_currency = self._distribution_currency(reference, metadata)
+                           metadata: dict[int, tuple[int, str]], portfolio_currencies: dict[int, str]) -> Decimal:
+        source_currency = self._distribution_currency(reference, metadata) or native_portfolio_journal_currency(reference, portfolio_currencies)
         if not source_currency or source_currency == self.base_currency_code:
             return amount
         return self.exchange_rates.convert(amount, source_currency, self.base_currency_code)
@@ -117,10 +118,13 @@ class FinancialSummaryService:
         return (Decimal(match.group(2)), match.group(1)) if match else None
 
     def _portfolio_currencies(self) -> dict[int, str]:
-        inspector = inspect(self.db.get_bind())
-        if not inspector.has_table(Portfolio.__tablename__) or not inspector.has_table(Entity.__tablename__):
-            return {}
-        return {portfolio.id: portfolio.base_currency.code for portfolio in self.db.query(Portfolio).join(Entity, Portfolio.entity_id == Entity.id).filter(Entity.user_id == self.user_id).all()}
+        return portfolio_journal_currencies(self.db, self.user_id)
+
+    def _display_amount(self, amount: Decimal, reference: str, portfolio_currencies: dict[int, str]) -> Decimal:
+        source_currency = native_portfolio_journal_currency(reference, portfolio_currencies)
+        if source_currency and source_currency != self.base_currency_code:
+            return self.exchange_rates.convert(amount, self.base_currency_code, source_currency)
+        return amount
 
     def _activity_currency(self, reference: str, description: str, portfolio_currencies: dict[int, str],
                            distribution_metadata: dict[int, tuple[int, str]], security_currencies: dict[str, str]) -> str | None:
@@ -177,10 +181,11 @@ class FinancialSummaryService:
         income_changes: dict[int, Decimal] = {}
         expense_changes: dict[int, Decimal] = {}
         entry_debits: dict[int, Decimal] = {}
+        portfolio_currencies = self._portfolio_currencies()
         for line, account, entry in rows:
             reference = entry.related_reference or ""
-            debit = self._accounting_amount(line.debit or Decimal("0.00"), reference, distribution_activity_metadata)
-            credit = self._accounting_amount(line.credit or Decimal("0.00"), reference, distribution_activity_metadata)
+            debit = self._accounting_amount(line.debit or Decimal("0.00"), reference, distribution_activity_metadata, portfolio_currencies)
+            credit = self._accounting_amount(line.credit or Decimal("0.00"), reference, distribution_activity_metadata, portfolio_currencies)
             entry_debits[entry.id] = entry_debits.get(entry.id, Decimal("0.00")) + debit
             if account.account_type == "ASSET" and account.name in self.CASH_ACCOUNT_NAMES:
                 cash_changes[entry.id] = cash_changes.get(entry.id, Decimal("0.00")) + debit - credit
@@ -193,7 +198,6 @@ class FinancialSummaryService:
                 expense_changes[entry.id] = expense_changes.get(entry.id, Decimal("0.00")) + debit - credit
         cards = {card.id: card for card in self.db.query(CreditCardAccount).filter(CreditCardAccount.user_id == self.user_id).all()}
         deposit_statuses = {deposit.id: deposit.status for deposit in self.db.query(Deposit).filter(Deposit.user_id == self.user_id).all()}
-        portfolio_currencies = self._portfolio_currencies()
         activity = []
         for entry in sorted(entries.values(), key=lambda item: (item.transaction_date, item.id), reverse=True):
             reference = entry.related_reference or ""
@@ -202,6 +206,7 @@ class FinancialSummaryService:
             expense_change = expense_changes.get(entry.id, Decimal("0.00"))
             display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("account-transfer:", "credit-card-sadad:", "historical-portfolio-movement:")) else asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
             reward_source = self._in_kind_reward_source(reference)
+            display_amount = self._display_amount(display_amount, reference, portfolio_currencies)
             if reward_source:
                 display_amount = reward_source[0]
             account_detail = None
@@ -274,13 +279,14 @@ class FinancialSummaryService:
         realized_price_return_total = Decimal("0.00")
         realized_price_return_by_portfolio: dict[str, Decimal] = {}
         alternative_book_balance_in_other_investments = Decimal("0.00")
+        portfolio_currencies = self._portfolio_currencies()
 
         for line, account, entry in rows:
             reference = entry.related_reference or ""
             source_debit = line.debit or Decimal("0.00")
             source_credit = line.credit or Decimal("0.00")
-            debit = self._accounting_amount(source_debit, reference, distribution_metadata)
-            credit = self._accounting_amount(source_credit, reference, distribution_metadata)
+            debit = self._accounting_amount(source_debit, reference, distribution_metadata, portfolio_currencies)
+            credit = self._accounting_amount(source_credit, reference, distribution_metadata, portfolio_currencies)
             entry_debits[entry.id] = entry_debits.get(entry.id, Decimal("0.00")) + debit
             accounts[account.id] = account
             if account.account_type == "ASSET":
@@ -405,7 +411,6 @@ class FinancialSummaryService:
         credit_used = sum((card.current_balance for card in cards), Decimal("0.00"))
         cards_by_id = {card.id: card for card in cards}
         deposit_statuses = {deposit.id: deposit.status for deposit in self.db.query(Deposit).filter(Deposit.user_id == self.user_id).all()}
-        portfolio_currencies = self._portfolio_currencies()
         distribution_activity_metadata, security_currencies = self._distribution_activity_metadata()
         available_credit = max(Decimal("0.00"), total_credit_limit - credit_used)
         credit_utilization = (credit_used / total_credit_limit * Decimal("100")) if total_credit_limit else Decimal("0.00")
@@ -445,6 +450,7 @@ class FinancialSummaryService:
             expense_change = entry_expense_changes.get(entry.id, Decimal("0.00"))
             display_amount = cash_change if "·distribution:" in reference else entry_debits.get(entry.id, Decimal("0.00")) if reference.startswith(("account-transfer:", "credit-card-sadad:", "historical-portfolio-movement:")) else entry_asset_changes.get(entry.id, Decimal("0.00")) if reference.startswith(("opening-portfolio:", "opening-portfolio-adjustment:")) else income_change if income_change else -expense_change if expense_change else cash_change
             reward_source = self._in_kind_reward_source(reference)
+            display_amount = self._display_amount(display_amount, reference, portfolio_currencies)
             if reward_source:
                 display_amount = reward_source[0]
             account_detail = None

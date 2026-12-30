@@ -8,6 +8,7 @@ from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.services.accounting_period import period_utc_bounds
+from app.accounting.services.portfolio_journal_currency import native_portfolio_journal_currency, portfolio_journal_currencies
 from app.core.models.user import User
 from app.investing.models.distribution_announcement import DistributionAnnouncement
 from app.investing.services.exchange_rate_service import ExchangeRateService
@@ -28,16 +29,17 @@ class ReportingService:
         self.distribution_currencies = ({item.id: item.currency_code for item in db.query(DistributionAnnouncement).filter(DistributionAnnouncement.user_id == user_id).all()}
                                         if inspector.has_table(DistributionAnnouncement.__tablename__) else {})
         self.exchange_rates = ExchangeRateService()
+        self.portfolio_currencies = portfolio_journal_currencies(db, user_id)
 
     def _amount(self, value: Decimal, entry: JournalEntry) -> Decimal:
         reference = entry.related_reference or ""
         marker = "·distribution:"
-        if marker not in reference:
-            return value
-        try:
-            source = self.distribution_currencies.get(int(reference.split(marker, 1)[1]))
-        except ValueError:
-            source = None
+        source = native_portfolio_journal_currency(reference, self.portfolio_currencies)
+        if marker in reference:
+            try:
+                source = self.distribution_currencies.get(int(reference.split(marker, 1)[1]))
+            except ValueError:
+                pass
         return self.exchange_rates.convert(value, source, self.base_currency_code) if source and source != self.base_currency_code else value
 
     def get(self, report_type: str, start_date: date, end_date: date) -> dict:
