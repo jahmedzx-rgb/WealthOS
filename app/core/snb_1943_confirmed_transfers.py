@@ -25,20 +25,20 @@ PLAN = {
     1: ((4, 'D360', '6042', '2026-01-03', (3746,)), None),
     6: ((3, 'SNB', '2305', '2026-01-07', (3777,)), None),
     7: ((3, 'SNB', '2305', '2026-01-12', (3817,)), None),
-    10: ((3, 'SNB', '2305', '2026-01-17', ()), None),
+    10: ((3, 'SNB', '2305', '2026-01-17', (3874,)), None),
     11: ((3, 'SNB', '2305', '2026-02-15', (4058,)), None),
     12: ((3, 'SNB', '2305', '2026-02-15', (4060,)), None),
     18: ((3, 'SNB', '2305', '2026-03-02', (4172,)), None),
     19: ((3, 'SNB', '2305', '2026-03-03', (4178,)), None),
     23: ((3, 'SNB', '2305', '2026-03-12', (4239,)), None),
-    24: ((3, 'SNB', '2305', '2026-03-12', ()), None),
+    24: ((3, 'SNB', '2305', '2026-03-12', (4237,)), None),
     27: ((3, 'SNB', '2305', '2026-03-15', (4258,)), None),
     28: ((3, 'SNB', '2305', '2026-04-14', (4513,)), None),
     34: ((3, 'SNB', '2305', '2026-04-16', (4540,)), None),
     36: ((2, 'SNB', '7304', '2026-05-19', (4845,)), None),
     41: ((2, 'SNB', '7304', '2026-05-20', ()), None),
     42: ((2, 'SNB', '7304', '2026-05-20', (4860,)), None),
-    43: ((2, 'SNB', '7304', '2026-05-20', ()), None),
+    43: ((2, 'SNB', '7304', '2026-05-20', (4857,)), None),
     45: ((2, 'SNB', '7304', '2026-05-21', (4870,)), None),
     47: ((2, 'SNB', '7304', '2026-05-21', (4868,)), None),
     54: ((2, 'SNB', '7304', '2026-06-12', (5016,)), None),
@@ -86,8 +86,29 @@ def _link_confirmed_draft(db, user_id, draft_id, entry, bank_suffix, bank_day, a
         return
     if payment != (parsed.operation_type == "Card payment"):
         return
+    if not payment and bank_suffix != "6042" and not re.match(r"\s*سحب من بطاقة", body):
+        return
     _close_draft(db, draft, entry)
+    # The existing link helper commits within this reconciliation transaction.
     draft.operation_type = "Card payment" if payment else "Transfer"
+    db.flush()
+
+
+def _link_d360_receipt(db, user_id, entry):
+    matches = (db.query(ImportedOperation).join(ImportBatch)
+               .filter(ImportBatch.user_id == user_id, ImportBatch.status != "REMOVED",
+                       ImportedOperation.status == "PENDING", ImportedOperation.posting_reference.is_(None),
+                       ImportedOperation.posted_at.is_(None), ImportedOperation.currency == "SAR",
+                       ImportedOperation.amount == Decimal("5000.00"),
+                       ImportedOperation.transaction_date.startswith("2026-01-03"),
+                       ImportedOperation.source_text.contains("1943"),
+                       ImportedOperation.source_text.contains("6042"),
+                       ImportedOperation.source_text.ilike("%mastercard%"))
+               .with_for_update(of=ImportedOperation).all())
+    for draft in matches:
+        parts = (draft.source_text or "").split(" | ", 3)
+        if len(parts) == 4 and sender_group(parts[1]) == "d360" and not is_sensitive_authentication_message(parts[3]):
+            _close_draft(db, draft, entry)
 
 
 def _post(db, index, evidence, _unused):
@@ -126,9 +147,24 @@ def _post(db, index, evidence, _unused):
 
     marker = f"opening-credit-card:{card.id}:snb1943:"
     settlements = [f"{marker}{row}" for row in range(index, index + quantity)]
-    prior = journal.filter(JournalEntry.related_reference.in_(settlements)).count()
+    prior = journal.filter(JournalEntry.related_reference.in_(settlements)).all()
     if prior:
-        return ("already_posted" if prior == quantity else "partial_batch"), prior
+        if len(prior) != quantity:
+            return "partial_batch", len(prior)
+        if quantity == 1 and draft_ids:
+            pointer = re.search(r"\bJE-(\d+)$", prior[0].description)
+            if pointer:
+                ref = f"credit-card-payment:{card.id}" if payment else f"credit-card-cash-advance:{card.id}:bank:{bank.id}"
+                side = JournalLine.debit if payment else JournalLine.credit
+                entry = (journal.join(JournalLine)
+                         .filter(JournalEntry.id == int(pointer[1]), JournalEntry.related_reference == ref,
+                                 JournalLine.account_id == liability.id, side == amount).one_or_none())
+                if entry:
+                    for draft_id in draft_ids:
+                        _link_confirmed_draft(db, card.user_id, draft_id, entry, suffix, bank_day, amount, payment)
+                    if index == 1:
+                        _link_d360_receipt(db, card.user_id, entry)
+        return "already_posted", len(prior)
 
     # A bank-only entry of the same direction and amount can already represent
     # the other leg. Leave it for review except an identified payment of a
@@ -193,6 +229,8 @@ def _post(db, index, evidence, _unused):
         posted.append(entry.id)
         for draft_id in draft_ids:
             _link_confirmed_draft(db, card.user_id, draft_id, entry, suffix, bank_day, amount, payment)
+        if index == 1:
+            _link_d360_receipt(db, card.user_id, entry)
     if card.current_balance != balance_before:
         raise ValueError("Historical reconciliation changed card balance.")
     db.commit()
