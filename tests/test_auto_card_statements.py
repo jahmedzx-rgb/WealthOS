@@ -147,3 +147,39 @@ def test_checkpoint_reconciled_payment_does_not_reduce_current_statement_twice(s
     assert view["issued_statement_balance"] == Decimal("1000.00")
     assert view["statement_balance"] == Decimal("900.00")
     assert card.current_balance == Decimal("1000.00")
+
+
+
+def test_statement_history_accepts_a_closed_card_and_keeps_covered_balances(setup):
+    from app.accounting.schemas.card_payment import CardPaymentRequest
+    from app.accounting.services.card_payment_service import CardPaymentService
+
+    db, source, liability, _ = setup
+    target = CreditCardAccount(
+        user_id=source.user_id, issuer_bank="Other", card_name="Closed card",
+        last4="0002", credit_limit=5000, current_balance=400, is_active=False,
+        auto_statement_started_at=datetime(2026, 9, 6, tzinfo=UTC),
+        auto_statement_opening_balance=400, statement_cutoff_day=10, payment_due_day=5,
+    )
+    equity = Account(code=3150, name="Opening equity", account_type="EQUITY", normal_balance="CREDIT")
+    db.add_all([target, equity])
+    db.commit()
+    service = CardPaymentService(db, source.user_id)
+    request = CardPaymentRequest(
+        credit_card_id=target.id, payment_credit_card_id=source.id,
+        credit_card_account_code=2110, payment_account_code=2110, amount=150,
+        transaction_date=datetime(2026, 9, 8, tzinfo=UTC),
+        source_included_in_statement_on=date(2026, 9, 10),
+        target_included_in_statement_on=date(2026, 9, 10),
+    )
+    entry = service.execute(request)
+    assert entry.related_reference == f"credit-card-sadad:{source.id}:{target.id}"
+    assert (source.current_balance, target.current_balance) == (1000, 400)
+    assert db.query(JournalEntry).count() == 3
+    lines = db.query(JournalLine).filter_by(account_id=liability.id).all()
+    assert sum(line.credit - line.debit for line in lines) == 0
+    now = datetime(2026, 9, 14, tzinfo=UTC)
+    assert statement_view(db, source, now)["issued_statement_balance"] == 1000
+    assert statement_view(db, target, now)["issued_statement_balance"] == 400
+    with pytest.raises(ValueError, match="matching card payment"):
+        service.execute(request)

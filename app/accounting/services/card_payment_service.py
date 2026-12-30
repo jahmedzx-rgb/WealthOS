@@ -1,3 +1,7 @@
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
+
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.accounting.schemas.card_payment import (
@@ -11,7 +15,9 @@ from app.accounting.services.funds_transfer_service import (
 )
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.bank_account import BankAccount
-from app.accounting.services.card_statement_service import validate_card_date, statement_view
+from app.accounting.models import JournalEntry, JournalLine
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.card_statement_service import SAUDI, aware, validate_card_date, statement_view
 from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 
 
@@ -24,10 +30,89 @@ class CardPaymentService:
             FundsTransferService(db, user_id)
         )
 
+    def _execute_in_statement_history(self, request: CardPaymentRequest):
+        assert request.payment_credit_card_id is not None
+        stamp = aware(request.transaction_date)
+        now = datetime.now(UTC)
+        if stamp > now:
+            raise ValueError("Future card transactions cannot be posted before they occur.")
+        transaction_day = stamp.astimezone(SAUDI).date()
+        cards = {
+            card.id: card for card in self.db.query(CreditCardAccount)
+            .filter(CreditCardAccount.user_id == self.user_id,
+                    CreditCardAccount.id.in_([request.credit_card_id, request.payment_credit_card_id]))
+            .order_by(CreditCardAccount.id).with_for_update()
+        }
+        source = cards.get(request.payment_credit_card_id)
+        target = cards.get(request.credit_card_id)
+        if source is None or target is None:
+            raise ValueError("The selected card was not found.")
+        if source.currency_code != target.currency_code:
+            raise ValueError("The card currencies must match.")
+        requested_checkpoints = (
+            (source, request.source_included_in_statement_on, request.amount),
+            (target, request.target_included_in_statement_on, -request.amount),
+        )
+        checkpoints = []
+        for card, date, effect in requested_checkpoints:
+            if date is None:
+                if not card.is_active:
+                    raise ValueError("A closed card requires a statement date for historical reconciliation.")
+                validate_card_date(card, stamp)
+                continue
+            checkpoint = datetime.combine(date, time(23, 59, 59), SAUDI)
+            if date < transaction_day or checkpoint > now:
+                raise ValueError("Use an issued statement dated on or after the payment.")
+            checkpoints.append((card, checkpoint, effect))
+
+        liability = self.account_resolver.get_by_code(2110)
+        equity = self.account_resolver.get_by_code(3150)
+        first = datetime.combine(transaction_day - timedelta(days=1), time.min, SAUDI)
+        last = datetime.combine(transaction_day + timedelta(days=2), time.min, SAUDI)
+        duplicate = (self.db.query(JournalEntry.id).join(JournalLine)
+                     .filter(JournalEntry.user_id == self.user_id, JournalEntry.transaction_date >= first,
+                             JournalEntry.transaction_date < last, JournalLine.account_id == liability.id,
+                             JournalLine.credit == request.amount, or_(
+                                 JournalEntry.related_reference.startswith(f"credit-card-sadad:{source.id}:"),
+                                 JournalEntry.related_reference.like(f"credit-card-sadad:%:{target.id}"),
+                             )).first())
+        if duplicate:
+            raise ValueError("A matching card payment is already in the ledger. Check the existing entry.")
+
+        target_statement = (
+            statement_view(self.db, target)["statement_balance"]
+            if request.target_included_in_statement_on is None else None
+        )
+        entry = self.funds_transfer_service.execute(
+            from_account_id=liability.id, to_account_id=liability.id, amount=request.amount,
+            description=request.description, transaction_date=stamp,
+            related_reference=f"credit-card-sadad:{source.id}:{target.id}", auto_commit=False,
+        )
+        ledger = self.funds_transfer_service.ledger
+        for card, checkpoint, effect in checkpoints:
+            debit, credit = max(effect, Decimal("0")), max(-effect, Decimal("0"))
+            ledger.post(
+                user_id=self.user_id, transaction_date=checkpoint,
+                related_reference=f"opening-credit-card:{card.id}:statement-history-entry:{entry.id}",
+                description=f"Statement reconciliation · •• {card.last4} · JE-{entry.id}",
+                lines=[JournalLineInput(account_id=liability.id, debit=debit, credit=credit),
+                       JournalLineInput(account_id=equity.id, debit=credit, credit=debit)],
+            )
+        if request.source_included_in_statement_on is None:
+            source.current_balance += request.amount
+        if target_statement is not None:
+            target.current_balance -= request.amount
+            target.statement_balance = max(target_statement - request.amount, Decimal("0"))
+        self.db.commit()
+        self.db.refresh(entry)
+        return entry
+
     def execute(
         self,
         request: CardPaymentRequest,
     ):
+        if request.source_included_in_statement_on or request.target_included_in_statement_on:
+            return self._execute_in_statement_history(request)
         card = self.db.query(CreditCardAccount).filter(
             CreditCardAccount.id == request.credit_card_id,
             CreditCardAccount.user_id == self.user_id,

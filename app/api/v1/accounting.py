@@ -926,8 +926,11 @@ def reconciliation(db: Session = Depends(get_db), user: User = Depends(current_u
 
 
 @router.get("/credit-cards")
-def list_credit_cards(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    cards = db.query(CreditCardAccount).filter(CreditCardAccount.user_id == user.id, CreditCardAccount.is_active.is_(True)).order_by(CreditCardAccount.created_at).all()
+def list_credit_cards(db: Session = Depends(get_db), user: User = Depends(current_user), include_closed: bool = False):
+    query = db.query(CreditCardAccount).filter(CreditCardAccount.user_id == user.id)
+    if not include_closed:
+        query = query.filter(CreditCardAccount.is_active.is_(True))
+    cards = query.order_by(CreditCardAccount.created_at).all()
     return [{**{column.name: getattr(card, column.name) for column in card.__table__.columns}, **statement_view(db, card)} for card in cards]
 
 
@@ -1015,6 +1018,11 @@ def update_credit_card_payment_date(card_id: int, entry_id: int, request: Credit
     )
     if entry is None or not belongs_to_card:
         raise HTTPException(status_code=404, detail="Card payment was not found.")
+    if db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference.like(f"opening-credit-card:%:statement-history-entry:{entry_id}"),
+    ).first():
+        raise HTTPException(status_code=409, detail="This payment has a linked statement reconciliation.")
     corrected = request.transaction_date if request.transaction_date.tzinfo else request.transaction_date.replace(tzinfo=UTC)
     if corrected > datetime.now(UTC):
         raise HTTPException(status_code=422, detail="Payment date cannot be in the future.")
@@ -1030,6 +1038,11 @@ def delete_credit_card_payment(card_id: int, entry_id: int, db: Session = Depend
     reference = entry.related_reference if entry else ""
     if entry is None or not reference.startswith("credit-card-sadad:"):
         raise HTTPException(status_code=422, detail="Only card-to-card payments with an identifiable source can be deleted safely.")
+    if db.query(JournalEntry.id).filter(
+        JournalEntry.user_id == user.id,
+        JournalEntry.related_reference.like(f"opening-credit-card:%:statement-history-entry:{entry_id}"),
+    ).first():
+        raise HTTPException(status_code=409, detail="This payment has a linked statement reconciliation.")
     try:
         _, source_text, target_text = reference.split(":")
         source_id, target_id = int(source_text), int(target_text)
