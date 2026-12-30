@@ -215,6 +215,39 @@ def _process(db, index, evidence, _unused):
     return "posted", [entry.id, linked, card_is_historical]
 
 
+def _link_september_card_sadad(db, entry):
+    amount = Decimal("15357.97")
+    lines = db.query(JournalLine).filter_by(journal_entry_id=entry.id).all()
+    liability = AccountResolver(db).get_by_code(2110)
+    if len(lines) != 2 or any(line.account_id != liability.id for line in lines):
+        return 0
+    if sum(line.debit for line in lines) != amount or sum(line.credit for line in lines) != amount:
+        return 0
+    draft_rows = (db.query(ImportedOperation).join(ImportBatch)
+                  .filter(ImportBatch.user_id == entry.user_id, ImportBatch.status != "REMOVED",
+                          ImportedOperation.status == "PENDING", ImportedOperation.posting_reference.is_(None),
+                          ImportedOperation.posted_at.is_(None), ImportedOperation.currency == "SAR",
+                          ImportedOperation.amount == amount,
+                          ImportedOperation.transaction_date.startswith("2026-09-23"),
+                          ImportedOperation.source_text.contains("1943"))
+                  .with_for_update(of=ImportedOperation).all())
+    matches = []
+    for draft in draft_rows:
+        parts = (draft.source_text or "").split(" | ", 3)
+        if len(parts) != 4 or sender_group(parts[1]) != "snb" or is_sensitive_authentication_message(parts[3]):
+            continue
+        body = normalize(parts[3])
+        if re.match(r"\s*سداد فاتورة", body) and all(re.search(rf"(?<!\d){key}(?!\d)", body) for key in ("1943", "078")):
+            matches.append(draft)
+    if len(matches) == 1:
+        draft, = matches
+        _close_draft(db, draft, entry)
+        draft.operation_type = "Card payment"
+        db.flush()
+        return 1
+    return 0
+
+
 def reconcile_snb_1943_opening_and_followup(engine):
     results = run_approved_queue(engine, PLAN, _process)
     with Session(engine) as db:
@@ -232,4 +265,7 @@ def reconcile_snb_1943_opening_and_followup(engine):
                 "entry": possible.id, "source_card": source, "target_card": target,
                 "date": aware(possible.transaction_date).astimezone(SAUDI).date().isoformat(),
             }
+            if (source, target, results["september_candidate"]["date"]) == ("1943", "5653", "2026-09-23"):
+                results["september_candidate"]["linked"] = _link_september_card_sadad(db, possible)
+                db.commit()
     return results
