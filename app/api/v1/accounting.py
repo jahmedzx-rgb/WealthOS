@@ -69,7 +69,8 @@ from app.core.models.user import User
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
 from app.accounting.models.journal_line import JournalLine
-from app.accounting.schemas.credit_card_account import CreditCardAccountRequest, CreditCardBalanceAdjustmentRequest, CreditCardUpdateRequest
+from app.accounting.schemas.credit_card_account import ArchivedCardRecipientCorrection, CreditCardAccountRequest, CreditCardBalanceAdjustmentRequest, CreditCardUpdateRequest, HistoricalCreditCardRequest
+from app.accounting.services.card_payment_service import CardPaymentService
 from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
 from app.accounting.schemas.bank_account import BankAccountRequest, BankAccountUpdateRequest, BankOpeningBalanceRequest
 from app.accounting.bank_identifiers import mask_bank_account_identifier, normalize_bank_account_identifier
@@ -931,7 +932,35 @@ def list_credit_cards(db: Session = Depends(get_db), user: User = Depends(curren
     if not include_closed:
         query = query.filter(CreditCardAccount.is_active.is_(True))
     cards = query.order_by(CreditCardAccount.created_at).all()
-    return [{**{column.name: getattr(card, column.name) for column in card.__table__.columns}, **statement_view(db, card)} for card in cards]
+    return [{**{column.name: getattr(card, column.name) for column in card.__table__.columns},
+             "is_history_only": card.is_history_only, **statement_view(db, card)} for card in cards]
+
+
+@router.post("/credit-cards/history-only", status_code=201)
+def register_history_only_card(request: HistoricalCreditCardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    card = CreditCardAccount(user_id=user.id, issuer_bank=request.issuer_bank, card_name=request.card_name,
+                             last4=request.last4, currency_code=request.currency_code, is_active=False,
+                             credit_limit=0, current_balance=0, statement_balance=0, is_fee_free=True)
+    db.add(card)
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A card with these last four digits already exists.") from error
+    db.refresh(card)
+    return {"id": card.id, "last4": card.last4, "is_active": card.is_active, "is_history_only": card.is_history_only}
+
+
+@router.patch("/journal-entries/{entry_id}/archived-card-recipient")
+def correct_archived_card_recipient(entry_id: int, request: ArchivedCardRecipientCorrection,
+                                    db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        entry = CardPaymentService(db, user.id).correct_archived_recipient(
+            entry_id, request.previous_card_id, request.archived_card_id
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"id": entry.id, "description": entry.description, "related_reference": entry.related_reference}
 
 
 @router.get("/credit-cards/{card_id}/payments")

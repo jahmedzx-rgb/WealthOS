@@ -35,3 +35,10 @@ class CreditCardAccount(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+
+    @property
+    def is_history_only(self) -> bool:
+        return (
+            not self.is_active and self.closed_at is None
+            and self.credit_limit == 0 and self.auto_statement_started_at is None
+        )

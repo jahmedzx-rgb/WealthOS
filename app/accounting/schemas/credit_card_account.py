@@ -3,6 +3,18 @@ from decimal import Decimal
 from pydantic import BaseModel, Field
 
 
+class HistoricalCreditCardRequest(BaseModel, str_strip_whitespace=True):
+    issuer_bank: str = Field(min_length=1, max_length=120)
+    card_name: str = Field(min_length=1, max_length=120)
+    last4: str = Field(pattern=r"^[0-9]{4}$")
+    currency_code: str = Field(default="SAR", pattern=r"^[A-Z]{3}$")
+
+
+class ArchivedCardRecipientCorrection(BaseModel):
+    previous_card_id: int = Field(gt=0)
+    archived_card_id: int = Field(gt=0)
+
+
 class CreditCardAccountRequest(BaseModel):
     payment_due_date: date | None = None
     statement_cutoff_date: date | None = None

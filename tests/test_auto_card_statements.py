@@ -183,3 +183,45 @@ def test_statement_history_accepts_a_closed_card_and_keeps_covered_balances(setu
     assert statement_view(db, target, now)["issued_statement_balance"] == 400
     with pytest.raises(ValueError, match="matching card payment"):
         service.execute(request)
+
+
+
+def test_archived_recipient_correction_and_new_payment_use_single_journals(setup):
+    from app.accounting.schemas.card_payment import CardPaymentRequest
+    from app.accounting.services.card_payment_service import CardPaymentService
+    from app.accounting.services.funds_transfer_service import FundsTransferService
+
+    db, source, liability, _ = setup
+    previous = CreditCardAccount(
+        user_id=source.user_id, issuer_bank="Other", card_name="Previous",
+        last4="0002", credit_limit=5000, current_balance=250,
+        auto_statement_started_at=datetime(2026, 9, 6, tzinfo=UTC),
+    )
+    archived = CreditCardAccount(
+        user_id=source.user_id, issuer_bank="Other", card_name="History",
+        last4="0003", credit_limit=0, current_balance=0, is_active=False,
+    )
+    equity = Account(code=3150, name="Opening equity", account_type="EQUITY", normal_balance="CREDIT")
+    db.add_all([previous, archived, equity])
+    db.commit()
+    original = FundsTransferService(db, source.user_id).execute(
+        liability.id, liability.id, Decimal("150"), "Card payment",
+        datetime(2026, 9, 8, tzinfo=UTC), f"credit-card-sadad:{source.id}:{previous.id}",
+    )
+    service = CardPaymentService(db, source.user_id)
+    corrected = service.correct_archived_recipient(original.id, previous.id, archived.id)
+    assert corrected.id == original.id
+    assert corrected.related_reference == f"credit-card-sadad:{source.id}:{archived.id}"
+    assert (source.current_balance, previous.current_balance, archived.current_balance) == (1000, 400, 0)
+    assert service.correct_archived_recipient(original.id, previous.id, archived.id).id == original.id
+    request = CardPaymentRequest(
+        credit_card_id=archived.id, payment_credit_card_id=source.id,
+        credit_card_account_code=2110, payment_account_code=2110, amount=300,
+        transaction_date=datetime(2026, 11, 12, tzinfo=UTC), record_in_history=True,
+    )
+    entry = service.execute(request)
+    assert entry.related_reference == corrected.related_reference
+    assert (source.current_balance, previous.current_balance, archived.current_balance) == (1300, 400, 0)
+    assert db.query(JournalEntry).count() == 4
+    with pytest.raises(ValueError, match="matching card payment"):
+        service.execute(request)

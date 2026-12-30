@@ -25,6 +25,7 @@ class CardPaymentRequest(BaseModel):
     )
 
     transaction_date: datetime
+    record_in_history: bool = False
     source_included_in_statement_on: date | None = None
     target_included_in_statement_on: date | None = None
 
@@ -39,7 +40,7 @@ class CardPaymentRequest(BaseModel):
             raise ValueError("Select exactly one payment source.")
         if self.payment_credit_card_id == self.credit_card_id:
             raise ValueError("A credit card cannot pay itself.")
-        if self.source_included_in_statement_on or self.target_included_in_statement_on:
+        if self.record_in_history or self.source_included_in_statement_on or self.target_included_in_statement_on:
             if self.payment_credit_card_id is None:
                 raise ValueError("Statement reconciliation requires two credit cards.")
             if self.amount != self.amount.quantize(Decimal("0.01")):
