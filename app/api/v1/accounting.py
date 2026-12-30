@@ -61,6 +61,7 @@ from app.accounting.schemas.loan import LoanRequest, LoanRefinanceRequest, LoanS
 from app.accounting.services.loan_service import LoanService
 from app.accounting.services.financial_summary_service import FinancialSummaryService
 from app.accounting.services.funds_transfer_service import FundsTransferService
+from app.accounting.services.journal_entry_service import JournalEntryService
 from app.core.balance_policy import exceeds_credit_limit, has_insufficient_balance
 from app.accounting.services.wealth_analytics_service import WealthAnalyticsService
 from app.accounting.models.account import Account
@@ -2069,6 +2070,15 @@ def record_inheritance(request: InheritanceRequest, db: Session = Depends(get_db
         return InheritanceService(db, user.id).execute(request)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+@router.post("/journal-entries/{entry_id}/platform-principal-correction")
+def correct_platform_principal_receipt(entry_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        correction = JournalEntryService(db, user.id).correct_platform_principal_receipt(entry_id)
+        return {"journal_entry_id": correction.id}
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
 
 @router.post("/journal-entry")
 def journal_entry(
