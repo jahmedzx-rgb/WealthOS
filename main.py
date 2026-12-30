@@ -163,24 +163,6 @@ async def lifespan(_app: FastAPI):
             logging.getLogger("uvicorn.error").exception("Approved SNB 1943 purchases interrupted")
 
         try:
-            from app.core.snb_1943_confirmed_transfers import reconcile_snb_1943_confirmed_transfers
-            results = reconcile_snb_1943_confirmed_transfers(engine)
-            logging.getLogger("uvicorn.error").info("SNB1943 posting result %s", results)
-        except Exception:
-            logging.getLogger("uvicorn.error").exception("SNB1943 posting interrupted")
-
-        try:
-            from app.core.snb_1943_statement_audit import audit_snb_1943_statement
-            with SessionLocal() as db:
-                audit = audit_snb_1943_statement(db)
-            audit_log = logging.getLogger("uvicorn.error")
-            for index, result in audit.get("items", {}).items():
-                audit_log.info("SNB1943 audit row %s %s", index, result)
-            audit_log.info("SNB1943 audit result %s", {key: value for key, value in audit.items() if key != "items"})
-        except Exception:
-            logging.getLogger("uvicorn.error").exception("SNB1943 audit failed")
-
-        try:
             capital_review = reconcile_approved_capital_and_transfers(engine)
             changes = {operation_id: result for operation_id, result in capital_review.items()
                        if result[0] != "already_reviewed"}
