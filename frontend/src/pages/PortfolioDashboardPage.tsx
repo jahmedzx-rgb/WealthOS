@@ -104,14 +104,19 @@ export default function PortfolioDashboardPage() {
   const portfolioCurrency = data.portfolio.base_currency_code as Parameters<typeof formatMoney>[1]
   const formatCompactCurrency = (value: number) => formatMoney(value, portfolioCurrency, true)
 
-  // Accounting assets are recorded at cost; live unrealized P/L marks investments to market.
   const availableCash = financial.data.available_cash
   const portfolioSarRate=supportedCurrencies.find(item=>item.code===portfolioCurrency)?.sarRate??1
   const accountingCurrency = financial.data.base_currency_code as Parameters<typeof formatMoney>[1]
   const accountingSarRate = supportedCurrencies.find(item => item.code === accountingCurrency)?.sarRate ?? 1
-  const unrealizedInAccountingCurrency = Number(data.summary.unrealized_pl) * portfolioSarRate / accountingSarRate
-  const consolidatedNetWorth = Number(financial.data.net_worth) + unrealizedInAccountingCurrency
   const marketInvestmentsSar=Number(data.summary.market_value)*portfolioSarRate
+  const marketInvestmentBookBalance = (accounts: typeof financial.data.asset_breakdown) => accounts
+    .filter(({ code }) => code >= 1310 && code <= 1390)
+    .reduce((total, { balance }) => total + Number(balance), 0)
+  const bookInvestmentAssets = marketInvestmentBookBalance(financial.data.asset_breakdown)
+  const bookInvestmentLiabilities = marketInvestmentBookBalance(financial.data.liability_breakdown)
+  // The portfolio's signed market value includes short positions.
+  const consolidatedNetWorth = Number(financial.data.net_worth) - bookInvestmentAssets
+    + bookInvestmentLiabilities + marketInvestmentsSar / accountingSarRate
   const depositInvestmentsSar=financial.data.deposits.reduce((sum,item)=>sum+Number(item.current_balance)*(supportedCurrencies.find(currency=>currency.code===item.currency_code)?.sarRate??1),0)
   const propertyAssetsSar=financial.data.asset_breakdown.filter(item=>item.code===1210).reduce((sum,item)=>sum+Number(item.balance),0)
   const totalInvestmentsSar=marketInvestmentsSar+depositInvestmentsSar+propertyAssetsSar
