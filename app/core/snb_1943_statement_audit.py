@@ -7,10 +7,9 @@ import re
 
 from sqlalchemy import or_, text
 
-from app.accounting.models import Account, JournalEntry, JournalLine
+from app.accounting.models import Account, BankAccount, JournalEntry, JournalLine
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import SAUDI, aware
-from app.core.approved_bank_queue_reconciliation import _bank
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.senders import sender_group
 
@@ -108,7 +107,9 @@ def audit_snb_1943_statement(db):
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SET TRANSACTION READ ONLY"))
         db.execute(text("SET LOCAL statement_timeout = '8s'"))
-    owner = _bank(db, 2, "SNB", "7304")
+    owner = (db.query(BankAccount.user_id)
+             .filter(BankAccount.id == 2, BankAccount.bank_name.ilike("SNB"),
+                     BankAccount.account_identifier.endswith("7304"), BankAccount.currency_code == "SAR").one_or_none())
     if owner is None:
         return {"status": "owner_unverified"}
     card = db.query(CreditCardAccount).filter_by(user_id=owner.user_id, last4="1943", currency_code="SAR").one_or_none()
@@ -175,4 +176,12 @@ def audit_snb_1943_statement(db):
                      .join(Account, Account.id == JournalLine.account_id)
                      .filter(JournalEntry.user_id == owner.user_id, JournalEntry.id.in_([1191, 1192, 1193, 1194])))
     purchase_liability = {entry_id: str(credit - debit) for entry_id, code, debit, credit in purchase_rows if code == 2110}
-    return {"items": by_item, "jan_settlement_liability": purchase_liability}
+    d360_candidates = (db.query(JournalEntry.id)
+                       .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                       .join(Account, Account.id == JournalLine.account_id)
+                       .filter(JournalEntry.user_id == owner.user_id, Account.code == 1120,
+                               JournalLine.debit == Decimal("5000.00"),
+                               JournalEntry.transaction_date >= datetime(2026, 1, 2, tzinfo=SAUDI),
+                               JournalEntry.transaction_date < datetime(2026, 1, 5, tzinfo=SAUDI)))
+    return {"items": by_item, "jan_settlement_liability": purchase_liability,
+            "possible_d360_journals": [entry_id for entry_id, in d360_candidates]}

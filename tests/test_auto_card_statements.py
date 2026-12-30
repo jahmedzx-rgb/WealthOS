@@ -118,3 +118,17 @@ def test_card_to_card_sadad_reduces_target_statement_but_not_source_statement(se
     view=statement_view(db,card,datetime(2026,9,14,tzinfo=UTC))
     assert view['issued_statement_balance']==Decimal('1000.00')
     assert view['statement_balance']==Decimal('600.00')
+
+
+
+def test_historical_purchase_posted_after_baseline_does_not_increase_statement(setup):
+    db, card, liability, expense = setup
+    movement(db, card, liability, expense, 3, credit=Decimal("190.30"))
+    entry = db.query(JournalEntry).one()
+    entry.created_at = datetime(2026, 9, 12, 12, tzinfo=UTC)
+    db.commit()
+
+    view = statement_view(db, card, datetime(2026, 9, 14, 12, tzinfo=UTC))
+    assert view["issued_statement_balance"] == Decimal("1000.00")
+    assert view["statement_balance"] == Decimal("1000.00")
+    assert card.current_balance == Decimal("1000.00")

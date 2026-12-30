@@ -37,6 +37,7 @@ def statement_view_from_rows(card, rows, now=None):
                 'statement_cutoff_date': card.statement_cutoff_date, 'statement_is_estimated': False,
                 'issued_statement_balance': statement_balance, 'statement_paid': statement_balance <= 0}
     start = aware(start)
+    baseline_day = start.astimezone(SAUDI).date()
     today = now.astimezone(SAUDI).date()
     cutoff = month_day(today.year, today.month, card.statement_cutoff_day)
     if cutoff >= today:  # today's purchases belong in today's closing statement
@@ -58,7 +59,9 @@ def statement_view_from_rows(card, rows, now=None):
             return False
     rows = [(entry, line) for entry, line in rows
             if entry.user_id == card.user_id and aware(entry.created_at) >= start
-            and aware(entry.transaction_date) <= now and belongs_to_card(entry)]
+            and aware(entry.transaction_date) <= now
+            and aware(entry.transaction_date).astimezone(SAUDI).date() >= baseline_day
+            and belongs_to_card(entry)]
     grouped = {}
     for entry, line in rows:
         grouped.setdefault(entry.id, [entry, []])[1].append(line)
