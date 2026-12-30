@@ -163,6 +163,13 @@ async def lifespan(_app: FastAPI):
             logging.getLogger("uvicorn.error").exception("Approved SNB 1943 purchases interrupted")
 
         try:
+            from app.core.snb_1943_opening_followup import reconcile_snb_1943_opening_and_followup
+            confirmed_card = reconcile_snb_1943_opening_and_followup(engine)
+            logging.getLogger("uvicorn.error").info("SNB1943 December opening and August-November %s", confirmed_card)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("SNB1943 follow-up interrupted")
+
+        try:
             capital_review = reconcile_approved_capital_and_transfers(engine)
             changes = {operation_id: result for operation_id, result in capital_review.items()
                        if result[0] != "already_reviewed"}
