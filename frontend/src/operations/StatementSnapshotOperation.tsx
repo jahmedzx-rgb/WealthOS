@@ -14,15 +14,26 @@ type Closing = {
 export default function StatementSnapshotOperation() {
   const { portfolios } = usePortfolios()
   const [rows, setRows] = useState<Closing[]>([])
+  const [statementText, setStatementText] = useState('')
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState('')
 
   async function readStatement(file?: File) {
-    setRows([])
-    setStatus('')
     if (!file) return
     try {
-      const data: Closing[] = JSON.parse(await file.text())
+      const content = await file.text()
+      setStatementText(content)
+      preview(content)
+    } catch {
+      setStatus('Could not read the statement snapshot file.')
+    }
+  }
+
+  function preview(content: string) {
+    setRows([])
+    setStatus('')
+    try {
+      const data: Closing[] = JSON.parse(content)
       if (!Array.isArray(data) || !data.length || data.some(row => !row?.date || !row.portfolio_id || !Array.isArray(row.positions))) {
         throw new Error('Select a statement snapshot file with a portfolio, date and holdings for each closing.')
       }
@@ -51,6 +62,11 @@ export default function StatementSnapshotOperation() {
   return (
     <OperationForm title="Historical statement snapshots" onSubmit={save}>
       <label>Statement snapshot file <input type="file" accept=".json,application/json" onChange={event => void readStatement(event.target.files?.[0])} /></label>
+      <label>Statement snapshot data <textarea rows={5} value={statementText} onChange={event => {
+        setStatementText(event.target.value)
+        setRows([])
+      }} /></label>
+      <button type="button" disabled={!statementText.trim() || saving} onClick={() => preview(statementText)}>Preview statement snapshots</button>
       {!!rows.length && (
         <table>
           <thead><tr><th>Portfolio</th><th>Closing date</th><th>Cash</th><th>Market value</th><th>Holdings</th></tr></thead>
