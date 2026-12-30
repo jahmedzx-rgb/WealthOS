@@ -7,6 +7,9 @@ from sqlalchemy.orm import sessionmaker
 from app.accounting.models.account import Account
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
+from app.api.v1.accounting import journal_entries
+from app.api.v1.mobile_bridge import post_confirmed_distributions
+from app.api.v1.portfolio import _consolidated_summary
 from app.core.models.currency import Currency
 from app.core.models.entity import Entity
 from app.core.models.user import User
@@ -50,6 +53,10 @@ def test_confirmed_sms_receipt_posts_without_a_current_position_and_is_idempoten
     ])
     db.commit()
 
+    # The scheduler calls the handler directly without an upper date bound.
+    receipt_sync = post_confirmed_distributions(since=date(2026, 11, 1), db=db, user=user)
+    assert receipt_sync["posted"] == 0
+
     service = DistributionTrackingService(db, user.id)
     first = service.record_confirmed_receipt(
         portfolio.id, security.id, date(2026, 12, 7), Decimal("10"), Decimal("4.51"),
@@ -68,3 +75,16 @@ def test_confirmed_sms_receipt_posts_without_a_current_position_and_is_idempoten
     assert entry.related_reference == f"GPIQ·distribution:{first['announcement_id']}"
     assert sum(Decimal(line.debit) for line in db.query(JournalLine).filter_by(journal_entry_id=entry.id)) == Decimal("4.51")
     assert portfolio.cash_balance == Decimal("3.16")
+
+    shown_entry, = journal_entries(db=db, user=user)
+    assert shown_entry["currency_code"] == "USD"
+    assert shown_entry["exchange_rate"] == Decimal("3.75")
+    assert sum(line["debit"] for line in shown_entry["lines"]) == Decimal("4.51")
+
+    db.add(Portfolio(code="ABYAN-SAR", name="Abyan Saudi Portfolio", entity_id=entity.id,
+                     broker_id=broker.id, strategy_id=strategy.id, objective_id=objective.id,
+                     base_currency_id=sar.id, cash_balance=Decimal("20.00")))
+    db.commit()
+    summary = _consolidated_summary(db, user.id)
+    assert summary["portfolio"]["base_currency_code"] == "SAR"
+    assert summary["portfolio"]["cash_balance"] == Decimal("31.85")

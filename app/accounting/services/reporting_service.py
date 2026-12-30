@@ -96,17 +96,21 @@ class ReportingService:
             rows.extend([self._total("Total Expenses", -expense_total), self._total("Net Surplus", income_total - expense_total)])
         elif report_type in {"balance_sheet", "net_worth"}:
             grouped = self._account_balances(all_rows, {"ASSET", "LIABILITY"}, source_entry_ids)
-            assets = Decimal("0")
-            liabilities = Decimal("0")
+            asset_rows = []
+            liability_rows = []
             for account, balance in grouped:
-                if account.account_type == "ASSET" and balance != 0:
-                    assets += balance
-                    rows.append(self._row(account, balance, "Asset"))
+                if not balance:
+                    continue
+                is_asset = (account.account_type == "ASSET") == (balance > 0)
+                if is_asset:
+                    asset_rows.append(self._row(account, abs(balance), "Asset"))
+                else:
+                    liability_rows.append(self._row(account, abs(balance), "Liability"))
+            assets = sum((row["value"] for row in asset_rows), Decimal("0"))
+            liabilities = sum((row["value"] for row in liability_rows), Decimal("0"))
+            rows.extend(asset_rows)
             rows.append(self._total("Total Assets", assets))
-            for account, balance in grouped:
-                if account.account_type == "LIABILITY" and balance != 0:
-                    liabilities += balance
-                    rows.append(self._row(account, balance, "Liability"))
+            rows.extend(liability_rows)
             rows.extend([self._total("Total Liabilities", liabilities), self._total("Net Worth", assets - liabilities)])
         elif report_type == "cash_flow_statement":
             entry_changes: dict[int, Decimal] = {}

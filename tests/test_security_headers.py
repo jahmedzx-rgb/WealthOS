@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 import asyncio
 import re
@@ -120,8 +121,19 @@ def test_verified_web_session_identity_is_reused_by_endpoint_dependencies(monkey
     assert response.status_code == 200
 
 
-def test_frontend_bootstrap_assets_are_same_origin_and_allowed_by_csp():
-    html = (ROOT / "frontend" / "dist" / "index.html").read_text(encoding="utf-8")
+def test_legacy_review_queue_bookmark_keeps_query_parameters(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app, settings
+
+    monkeypatch.setattr(settings, "WEB_MODE", True)
+    response = TestClient(app).get("/accounting/review-queue?page=2", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/home/accounting/review-queue?page=2"
+
+
+@pytest.mark.parametrize("entrypoint", ["home", "cpanel"])
+def test_frontend_bootstrap_assets_are_same_origin_and_allowed_by_csp(entrypoint):
+    html = (ROOT / "frontend" / "dist" / entrypoint / "index.html").read_text(encoding="utf-8")
     script_sources = re.findall(r'<script[^>]+src="([^"]+)"', html)
     stylesheet_tags = re.findall(r'<link[^>]+rel="stylesheet"[^>]*>', html)
     stylesheet_sources = [

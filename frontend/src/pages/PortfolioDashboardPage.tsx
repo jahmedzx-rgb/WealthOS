@@ -105,9 +105,12 @@ export default function PortfolioDashboardPage() {
   const formatCompactCurrency = (value: number) => formatMoney(value, portfolioCurrency, true)
 
   // Accounting assets are recorded at cost; live unrealized P/L marks investments to market.
-  const consolidatedNetWorth = financial.data.net_worth + data.summary.unrealized_pl
   const availableCash = financial.data.available_cash
   const portfolioSarRate=supportedCurrencies.find(item=>item.code===portfolioCurrency)?.sarRate??1
+  const accountingCurrency = financial.data.base_currency_code as Parameters<typeof formatMoney>[1]
+  const accountingSarRate = supportedCurrencies.find(item => item.code === accountingCurrency)?.sarRate ?? 1
+  const unrealizedInAccountingCurrency = Number(data.summary.unrealized_pl) * portfolioSarRate / accountingSarRate
+  const consolidatedNetWorth = Number(financial.data.net_worth) + unrealizedInAccountingCurrency
   const marketInvestmentsSar=Number(data.summary.market_value)*portfolioSarRate
   const depositInvestmentsSar=financial.data.deposits.reduce((sum,item)=>sum+Number(item.current_balance)*(supportedCurrencies.find(currency=>currency.code===item.currency_code)?.sarRate??1),0)
   const propertyAssetsSar=financial.data.asset_breakdown.filter(item=>item.code===1210).reduce((sum,item)=>sum+Number(item.balance),0)
@@ -168,7 +171,7 @@ export default function PortfolioDashboardPage() {
               <div className="portfolio-dashboard__trend-metrics">
               <div className="portfolio-dashboard__trend-current">
                 <span>{t('Net Worth')}</span>
-                <strong><FormattedMoney value={formatMoney(consolidatedNetWorth, 'SAR')}/></strong>
+                <strong><FormattedMoney value={formatMoney(consolidatedNetWorth, accountingCurrency)}/></strong>
               </div>
               <div className="portfolio-dashboard__growth-metric">
                 <span>{t('Return')}</span>

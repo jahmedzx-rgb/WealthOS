@@ -480,6 +480,7 @@ class FinancialSummaryService:
             "total_assets": assets,
             "total_liabilities": liabilities,
             "net_worth": assets - liabilities,
+            "base_currency_code": self.base_currency_code,
             "available_cash": available_cash,
             "monthly_income": monthly_income,
             "investment_distributions_total": investment_distributions_total,

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from typing import Annotated
 import hmac
 import math
 import re
@@ -972,8 +973,8 @@ def ingest_message_history(
 
 @router.post("/messages/post-confirmed-distributions")
 def post_confirmed_distributions(
-    since: date = Query(default=date(2026, 11, 1)),
-    until: date | None = Query(default=None),
+    since: Annotated[date, Query()] = date(2026, 11, 1),
+    until: Annotated[date | None, Query()] = None,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):

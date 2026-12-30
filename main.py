@@ -16,6 +16,8 @@ import app.database.model_registry
 from app.api.v1.router import api_router
 from app.core.settings import settings
 from app.security.local_lock import validate_session
+from starlette.concurrency import run_in_threadpool
+
 from app.security.web_auth import SESSION_COOKIE, csrf_is_valid, get_session
 from app.accounting.services.period_lock import PeriodClosedError
 from app.core.models.user import User
@@ -257,6 +259,11 @@ def _apply_security_headers(request: Request, response):
     return response
 
 
+def _load_web_session(token: str):
+    with SessionLocal() as db:
+        return get_session(db, token)
+
+
 @app.middleware("http")
 async def security_controls(request: Request, call_next):
     request_app = request.scope.get("app")
@@ -294,21 +301,21 @@ async def security_controls(request: Request, call_next):
     mobile_device_paths = ("/api/v1/mobile/messages/", "/api/v1/mobile/device/")
     if request.url.path.startswith("/api/v1/"):
         if settings.WEB_MODE:
-            with SessionLocal() as db:
-                session = get_session(db, request.cookies.get(SESSION_COOKIE, ""))
-                is_mobile_device_request = request.url.path.startswith(mobile_device_paths)
-                if request.url.path not in public_web_paths and not is_mobile_device_request and session is None:
-                    return _apply_security_headers(request, JSONResponse(status_code=401, content={"detail": {"key": "auth.required"}}))
-                if session is not None:
-                    # Reuse the identity already verified by the security
-                    # middleware. Endpoint dependencies still load and verify
-                    # the active User row, but no longer query the same web
-                    # session a second time for every API request.
-                    request.state.authenticated_user_id = session.user_id
-                    request.state.authenticated_security_version = session.security_version
-                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in public_web_paths and not is_mobile_device_request:
-                    if session is None or not csrf_is_valid(request, session):
-                        return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": {"key": "auth.csrf_invalid"}}))
+            token = request.cookies.get(SESSION_COOKIE, "")
+            session = await run_in_threadpool(_load_web_session, token) if token else None
+            is_mobile_device_request = request.url.path.startswith(mobile_device_paths)
+            if request.url.path not in public_web_paths and not is_mobile_device_request and session is None:
+                return _apply_security_headers(request, JSONResponse(status_code=401, content={"detail": {"key": "auth.required"}}))
+            if session is not None:
+                # Reuse the identity already verified by the security
+                # middleware. Endpoint dependencies still load and verify
+                # the active User row, but no longer query the same web
+                # session a second time for every API request.
+                request.state.authenticated_user_id = session.user_id
+                request.state.authenticated_security_version = session.security_version
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in public_web_paths and not is_mobile_device_request:
+                if session is None or not csrf_is_valid(request, session):
+                    return _apply_security_headers(request, JSONResponse(status_code=403, content={"detail": {"key": "auth.csrf_invalid"}}))
         else:
             with SessionLocal() as db:
                 user = db.query(User).filter(User.id == settings.LOCAL_USER_ID, User.is_active.is_(True)).first()
@@ -403,8 +410,16 @@ def legacy_password_reset_redirect(request: Request):
     return RedirectResponse(f"/home/reset-password{suffix}", status_code=307)
 
 
+# Preserve bookmarks created before the main application moved under /home.
+LEGACY_APP_SECTIONS = {
+    "accounting", "activity", "analytics", "bank-accounts", "credit-cards",
+    "e-wallets", "focus", "index", "investing", "library", "operations",
+    "portfolios", "properties", "reporting", "savings", "search", "settings",
+}
+
+
 @app.get("/{requested_path:path}", include_in_schema=False)
-def web_frontend(requested_path: str):
+def web_frontend(request: Request, requested_path: str):
     if not settings.WEB_MODE:
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
     if requested_path == "api" or requested_path.startswith("api/"):
@@ -420,6 +435,9 @@ def web_frontend(requested_path: str):
         index_file = FRONTEND_DIST / "home" / "index.html"
     elif requested_path == "cpanel" or requested_path.startswith("cpanel/"):
         index_file = FRONTEND_DIST / "cpanel" / "index.html"
+    elif requested_path.split("/", 1)[0] in LEGACY_APP_SECTIONS:
+        target = request.url.replace(path=f"/home/{requested_path}")
+        return RedirectResponse(target.path + (f"?{target.query}" if target.query else ""), status_code=307)
     else:
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
     if index_file.is_file():

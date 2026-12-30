@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from app.accounting.services.bank_customer_service import customer_number, save_customer_number
@@ -102,6 +104,7 @@ from app.document_imports.models import ImportBatch, ImportedOperation
 from app.investing.models.distribution_announcement import DistributionAnnouncement
 from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
+from app.core.models.currency import Currency
 from app.core.models.entity import Entity
 from app.investing.services.exchange_rate_service import ExchangeRateService
 
@@ -581,13 +584,35 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
     cards = {card.id: card for card in db.query(CreditCardAccount).filter(CreditCardAccount.user_id == user.id).all()}
     result = []
     distribution_currencies = {item.id: item.currency_code for item in db.query(DistributionAnnouncement).filter(DistributionAnnouncement.user_id == user.id).all()}
-    portfolio_currencies = {
-        portfolio.id: portfolio.base_currency.code
-        for portfolio in db.query(Portfolio).join(Entity, Portfolio.entity_id == Entity.id).filter(Entity.user_id == user.id).all()
-    }
+    portfolio_currencies = dict(
+        (portfolio_id, code)
+        for portfolio_id, code in db.query(Portfolio.id, Currency.code)
+        .join(Entity, Portfolio.entity_id == Entity.id)
+        .join(Currency, Portfolio.base_currency_id == Currency.id)
+        .filter(Entity.user_id == user.id)
+    )
+    lines_by_entry = defaultdict(list)
+    line_rows = (
+        db.query(JournalLine, Account)
+        .join(Account, JournalLine.account_id == Account.id)
+        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+        .filter(JournalEntry.user_id == user.id)
+        .order_by(JournalLine.id)
+    )
+    for line, account in line_rows:
+        lines_by_entry[line.journal_entry_id].append((line, account))
+
+    edits_by_entry = defaultdict(list)
+    edit_rows = (
+        db.query(JournalEntryDescriptionAudit)
+        .filter(JournalEntryDescriptionAudit.user_id == user.id)
+        .order_by(JournalEntryDescriptionAudit.changed_at.desc(), JournalEntryDescriptionAudit.id.desc())
+    )
+    for edit in edit_rows:
+        edits_by_entry[edit.journal_entry_id].append(edit)
     rates = ExchangeRateService()
     for entry in entries:
-        rows = db.query(JournalLine, Account).join(Account, JournalLine.account_id == Account.id).filter(JournalLine.journal_entry_id == entry.id).order_by(JournalLine.id).all()
+        rows = lines_by_entry.get(entry.id, ())
         card_detail = None
         reference = entry.related_reference or ""
         if reference.startswith(("credit-card-expense:", "credit-card-cashback:", "credit-card-adjustment:", "credit-card:", "opening-credit-card:")):
@@ -598,7 +623,7 @@ def journal_entries(db: Session = Depends(get_db), user: User = Depends(current_
             except ValueError:
                 pass
         lines = [{"id": line.id, "account_code": account.code, "account_name": account.name, "account_type": account.account_type, "account_detail": card_detail if account.code == 2110 else None, "debit": line.debit, "credit": line.credit} for line, account in rows]
-        edits = db.query(JournalEntryDescriptionAudit).filter(JournalEntryDescriptionAudit.journal_entry_id == entry.id, JournalEntryDescriptionAudit.user_id == user.id).order_by(JournalEntryDescriptionAudit.changed_at.desc(), JournalEntryDescriptionAudit.id.desc()).all()
+        edits = edits_by_entry.get(entry.id, ())
         source_currency = None
         if "·distribution:" in reference:
             try:

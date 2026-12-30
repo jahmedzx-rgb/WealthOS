@@ -10,6 +10,7 @@ from app.investing.services.portfolio_service import (
     PortfolioService,
 )
 from app.investing.services.portfolio_history_service import PortfolioHistoryService
+from app.investing.services.exchange_rate_service import ExchangeRateService
 from app.api.v1.account import current_user
 from app.core.models.user import User
 from app.core.models.currency import Currency
@@ -118,8 +119,13 @@ def _consolidated_summary(db: Session, user_id: int):
     totals = engine._calculate_totals(positions)
     allocation_summary = engine._build_allocation_summary(positions)
     percentage = totals["total_return_percentage"] * Decimal("100")
+    exchange_rates = ExchangeRateService()
+    cash_balance = sum(
+        (exchange_rates.convert(portfolio.cash_balance, portfolio.base_currency.code, "SAR") for portfolio in portfolios),
+        Decimal("0"),
+    )
     return {
-        "portfolio": {"id": 0, "code": "CONSOLIDATED", "name": "All Investments", "base_currency_id": None, "base_currency_code": "SAR", "cash_balance": sum((portfolio.cash_balance for portfolio in portfolios), Decimal("0"))},
+        "portfolio": {"id": 0, "code": "CONSOLIDATED", "name": "All Investments", "base_currency_id": None, "base_currency_code": "SAR", "cash_balance": cash_balance},
         "summary": {"positions_count": len(positions), **totals,
                     "unrealized_pl_percentage": percentage, "total_return_percentage": percentage},
         "allocation_summary": allocation_summary,
