@@ -57,8 +57,17 @@ def statement_view_from_rows(card, rows, now=None):
             return card.id in {int(source_id), int(target_id)}
         except (TypeError, ValueError):
             return False
+    checkpoint_prefix = f"opening-credit-card:{card.id}:statement-history-entry:"
+    covered_entries = set()
+    for entry, _ in rows:
+        reference = entry.related_reference or ""
+        if entry.user_id == card.user_id and reference.startswith(checkpoint_prefix) and aware(entry.transaction_date) <= now:
+            related_id = reference.removeprefix(checkpoint_prefix)
+            if related_id.isdigit():
+                covered_entries.add(int(related_id))
+
     rows = [(entry, line) for entry, line in rows
-            if entry.user_id == card.user_id and aware(entry.created_at) >= start
+            if entry.user_id == card.user_id and entry.id not in covered_entries and aware(entry.created_at) >= start
             and aware(entry.transaction_date) <= now
             and aware(entry.transaction_date).astimezone(SAUDI).date() >= baseline_day
             and belongs_to_card(entry)]
@@ -107,6 +116,7 @@ def statement_view(db, card, now=None):
             JournalEntry.related_reference.in_([f'credit-card-expense:{card.id}', f'credit-card-payment:{card.id}', f'credit-card-adjustment:{card.id}', f'credit-card-cashback:{card.id}']),
             JournalEntry.related_reference.like(f'credit-card-sadad:%:{card.id}'),
             JournalEntry.related_reference.like(f'credit-card-sadad:{card.id}:%'),
+            JournalEntry.related_reference.like(f'opening-credit-card:{card.id}:statement-history-entry:%'),
         ),
         JournalEntry.created_at >= start, JournalEntry.transaction_date <= now,
     ).all()

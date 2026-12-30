@@ -975,6 +975,7 @@ def credit_card_payment_history(card_id: int, db: Session = Depends(get_db), use
                 f"credit-card-adjustment:{card_id}", f"opening-credit-card:{card_id}", f"credit-card:{card_id}",
                 f"credit-card-payment:{card_id}",
             ]),
+            JournalEntry.related_reference.startswith(f"opening-credit-card:{card_id}:statement-start-"),
             JournalEntry.related_reference.like(f"credit-card-sadad:%:{card_id}"),
             JournalEntry.related_reference.like(f"credit-card-sadad:{card_id}:%"),
         ),

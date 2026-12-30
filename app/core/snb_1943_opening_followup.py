@@ -5,6 +5,7 @@ from decimal import Decimal
 import re
 
 from sqlalchemy import or_
+from sqlalchemy.orm import Session
 
 from app.accounting.models import JournalEntry, JournalLine
 from app.accounting.models.credit_card_account import CreditCardAccount
@@ -79,6 +80,15 @@ def _queue(db, entry, bank_suffix, bank_day, amount, payment):
         db.flush()
         return 1
     return 0
+
+
+def _separate_bank_transfer(entry, index):
+    # Both are independently verified bank-to-bank movements on the same day.
+    known = {2: (1149, ("bsf", "0202", "7304")), 15: (1032, ("sab", "7001", "2305"))}
+    separate = known.get(index)
+    if separate is None or entry.id != separate[0]:
+        return False
+    return all(marker in (entry.description or "").casefold() for marker in separate[1])
 
 
 def _checkpoint_entry(journal, liability, card_id):
@@ -158,7 +168,7 @@ def _process(db, index, evidence, _unused):
                                JournalEntry.transaction_date >= first, JournalEntry.transaction_date < last).all())
     for entry in bank_candidates:
         alt = re.fullmatch(r"credit-card-payment:(\d+)", entry.related_reference or "")
-        if not (payment and alt and int(alt[1]) != card.id):
+        if not (_separate_bank_transfer(entry, index) or (payment and alt and int(alt[1]) != card.id)):
             return "possible_bank_duplicate", entry.id
 
     bank_opening = (journal.filter(or_(JournalEntry.related_reference == f"opening-bank-account:{bank.id}",
@@ -169,11 +179,9 @@ def _process(db, index, evidence, _unused):
     stamp = datetime.combine(bank_day, time(12), SAUDI)
     card_is_historical = bank_day < aware(card.auto_statement_started_at).astimezone(SAUDI).date()
     bank_is_historical = bank_day < aware(bank_opening.transaction_date).astimezone(SAUDI).date()
-    if not card_is_historical:
-        return "verified_after_checkpoint", {
-            "current_card_balance": str(card.current_balance),
-            "bank_anchor": bank_opening.transaction_date.date().isoformat(),
-        }
+    november_checkpoint = date(2026, 11, 10)
+    if not card_is_historical and card_day > november_checkpoint:
+        return "outside_statement_checkpoint", None
     card_before = card.current_balance
     ledger = LedgerService(db)
     label = f"SNB {suffix} · payment to 1943" if payment else f"1943 · transfer to SNB {suffix}"
@@ -185,7 +193,14 @@ def _process(db, index, evidence, _unused):
                     description=f"1943 · opening reconciliation · JE-{entry.id}",
                     lines=[_line(liability, signed), _line(equity, -signed)])
     else:
-        card.current_balance += signed
+        # The supplied October closing and November opening statements both
+        # show 100,000 at Nov 10. These settled movements are already included
+        # in that checkpoint, so preserve today's balance as history is added.
+        ledger.post(user_id=card.user_id,
+                    transaction_date=datetime.combine(november_checkpoint, time(23, 59, 59), SAUDI),
+                    related_reference=f"opening-credit-card:{card.id}:statement-history-entry:{entry.id}",
+                    description=f"1943 · included in balance at 10 Nov 2026 · JE-{entry.id}",
+                    lines=[_line(liability, signed), _line(equity, -signed)])
     if bank_is_historical:
         ledger.post(user_id=card.user_id, transaction_date=aware(bank_opening.transaction_date),
                     related_reference=f"opening-bank-account-adjustment:{bank.id}:snb1943-aug-nov:{index}",
@@ -193,7 +208,7 @@ def _process(db, index, evidence, _unused):
                     lines=[_line(cash, -signed), _line(equity, signed)])
     else:
         bank.current_balance += signed
-    if card_is_historical and card.current_balance != card_before:
+    if card.current_balance != card_before:
         raise ValueError("Historical posting changed card balance.")
     linked = _queue(db, entry, suffix, bank_day, amount, payment)
     db.commit()
@@ -201,4 +216,20 @@ def _process(db, index, evidence, _unused):
 
 
 def reconcile_snb_1943_opening_and_followup(engine):
-    return run_approved_queue(engine, PLAN, _process)
+    results = run_approved_queue(engine, PLAN, _process)
+    with Session(engine) as db:
+        anchor = _bank(db, 2, "SNB", "7304")
+        if anchor is None:
+            return results
+        possible = db.query(JournalEntry).filter_by(id=311, user_id=anchor.user_id).one_or_none()
+        if possible is None:
+            return results
+        pair = re.fullmatch(r"credit-card-sadad:(\d+):(\d+)", possible.related_reference or "")
+        if pair:
+            source, target = (db.query(CreditCardAccount.last4)
+                              .filter_by(id=int(card_id), user_id=anchor.user_id).scalar() for card_id in pair.groups())
+            results["september_candidate"] = {
+                "entry": possible.id, "source_card": source, "target_card": target,
+                "date": aware(possible.transaction_date).astimezone(SAUDI).date().isoformat(),
+            }
+    return results

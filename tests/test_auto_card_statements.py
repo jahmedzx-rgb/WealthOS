@@ -132,3 +132,18 @@ def test_historical_purchase_posted_after_baseline_does_not_increase_statement(s
     assert view["issued_statement_balance"] == Decimal("1000.00")
     assert view["statement_balance"] == Decimal("1000.00")
     assert card.current_balance == Decimal("1000.00")
+
+
+
+def test_checkpoint_reconciled_payment_does_not_reduce_current_statement_twice(setup):
+    db, card, liability, expense = setup
+    movement(db, card, liability, expense, 8, debit=300)
+    payment = db.query(JournalEntry).one()
+    movement(db, card, liability, expense, 9, credit=300,
+             reference=f"opening-credit-card:{card.id}:statement-history-entry:{payment.id}")
+    movement(db, card, liability, expense, 11, debit=100)
+
+    view = statement_view(db, card, datetime(2026, 9, 14, 12, tzinfo=UTC))
+    assert view["issued_statement_balance"] == Decimal("1000.00")
+    assert view["statement_balance"] == Decimal("900.00")
+    assert card.current_balance == Decimal("1000.00")
