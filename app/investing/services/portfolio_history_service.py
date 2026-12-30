@@ -145,7 +145,8 @@ class PortfolioHistoryService:
                 snapshot.total_return = market_value - total_cost
             self.db.commit()
             self.db.refresh(snapshot)
-        positions = snapshot.positions_snapshot or []
+        stored = snapshot.positions_snapshot
+        positions = stored["positions"] if isinstance(stored, dict) else (stored or [])
         return {"available": True, "year": year, "month": month,
                 "as_of_date": snapshot.positions_as_of_date or snapshot.valuation_date,
                 "valuation_snapshot_date": snapshot.valuation_date,
@@ -153,6 +154,8 @@ class PortfolioHistoryService:
                 "unrealized_pl": snapshot.market_value - snapshot.total_cost,
                 "total_return": snapshot.total_return, "positions": positions,
                 "positions_complete": snapshot.positions_complete,
+                "cash_balance": Decimal(stored["cash_balance"]) if isinstance(stored, dict) else None,
+                "statement_verified": isinstance(stored, dict),
                 "missing_symbols": [item["symbol"] for item in positions if item.get("market_price") is None],
                 "historical_portfolio_ids": snapshot.historical_portfolio_ids or []}
 

@@ -12,12 +12,18 @@ import { useFinancialSummary } from '../hooks/useFinancialSummary'
 import { useSecurities } from '../hooks/useSecurities'
 import { correctOpeningPortfolioBalance, getPortfolioSummary, recordOpeningPortfolioBalance } from '../services/portfolioService'
 import OperationForm from './OperationForm'
+import StatementSnapshotOperation from './StatementSnapshotOperation'
 import './OpeningPortfolioOperation.css'
 
 type Row={id:number;securityId:string;quantity:string;totalCost:string;marketPrice:string}
 const blank=(id:number):Row=>({id,securityId:'',quantity:'',totalCost:'',marketPrice:''})
 
 export default function OpeningPortfolioOperation(){
+  const [params] = useSearchParams()
+  return params.get('statementSnapshots') === '1' ? <StatementSnapshotOperation /> : <OpeningPortfolioBalance />
+}
+
+function OpeningPortfolioBalance(){
   const[tParams]=useSearchParams();const editId=tParams.get('edit');const editing=Boolean(editId);const statementClose=tParams.get('statementClose')==='1';const{t}=useLanguage();const{formatMoney}=useCurrency();const{portfolios}=usePortfolios();const financial=useFinancialSummary();const{securities,refresh}=useSecurities()
   const[portfolioId,setPortfolioId]=useState(editId??tParams.get('portfolio')??'');const[cash,setCash]=useState('0');const[date,setDate]=useState(new Date().toISOString().slice(0,10));const[rows,setRows]=useState<Row[]>([blank(1)]);const[saving,setSaving]=useState(false);const[message,setMessage]=useState('')
   const portfolio=portfolios.find(item=>String(item.id)===portfolioId);const isOption=useCallback((row:Row)=>securities.find(item=>String(item.id)===row.securityId)?.security_type==='OPTION',[securities]);const totalCost=useMemo(()=>rows.reduce((sum,row)=>sum+Number(row.totalCost||0),0),[rows]);const marketValue=useMemo(()=>rows.reduce((sum,row)=>sum+Number(row.quantity||0)*Number(row.marketPrice||0)*(isOption(row)?100:1),0),[rows,isOption]);const negativeAllowed=Boolean(financial.data?.allow_negative_balances_for_history_import);const valid=Boolean(portfolioId&&date&&rows.length&&rows.every(row=>{const quantity=Number(row.quantity),cost=Number(row.totalCost),option=isOption(row);return row.securityId&&quantity!==0&&cost!==0&&Number(row.marketPrice)>0&&(option?Math.sign(quantity)===Math.sign(cost):quantity>0&&cost>0)})&&(negativeAllowed||Number(cash)>=0))

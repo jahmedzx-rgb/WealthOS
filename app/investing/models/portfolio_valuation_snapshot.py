@@ -19,7 +19,7 @@ class PortfolioValuationSnapshot(Base):
     market_value: Mapped[Decimal] = mapped_column(Numeric(20, 6), nullable=False)
     total_cost: Mapped[Decimal] = mapped_column(Numeric(20, 6), nullable=False)
     total_return: Mapped[Decimal] = mapped_column(Numeric(20, 6), nullable=False)
-    positions_snapshot: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    positions_snapshot: Mapped[list | dict | None] = mapped_column(JSON, nullable=True)
     historical_portfolio_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     positions_as_of_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     positions_complete: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

@@ -21,6 +21,7 @@ from app.investing.models.portfolio_strategy import PortfolioStrategy
 from app.investing.models.security import Security
 from app.investing.services.opening_portfolio_service import OpeningPortfolioService
 from app.investing.services.portfolio_history_service import PortfolioHistoryService
+from app.investing.services.statement_snapshot_service import StatementClosing, save_statement_snapshots
 from app.accounting.services.financial_summary_service import FinancialSummaryService
 
 
@@ -147,6 +148,21 @@ def test_opening_portfolio_records_cost_and_cash_without_current_cash_flow():
     assert month_end["positions_complete"]
     assert month_end["total_cost"] == Decimal("5087.66")
     assert {row["symbol"] for row in month_end["positions"]} == {"4700", "2083", "4336"}
+    historical = StatementClosing(
+        portfolio_id=portfolio.id, date="2026-10-31", cash_balance="3.15",
+        expected_market="17.60", expected_cost="15.00",
+        positions=[{"symbol": "4700", "quantity": "4", "total_cost": "15", "market_price": "4.4", "market_value": "17.60"}],
+    )
+    count = db.query(JournalEntry).count()
+    first = save_statement_snapshots(db, 1, [historical])
+    assert save_statement_snapshots(db, 1, [historical]) == first
+    assert db.query(JournalEntry).count() == count
+    assert portfolio.cash_balance == Decimal("1.22")
+    assert PortfolioHistoryService(db).get_month_end(1, portfolio.id, 2026, 11) == month_end
+    october = PortfolioHistoryService(db).get_month_end(1, portfolio.id, 2026, 10)
+    assert october["cash_balance"] == Decimal("3.15")
+    assert october["market_value"] == Decimal("17.60")
+    assert october["positions"][0]["quantity"] == 4
 
 
 def test_opening_portfolio_supports_a_short_covered_call_with_contract_multiplier():

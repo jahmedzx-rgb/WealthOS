@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
 from datetime import datetime
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from app.investing.services.option_collateral import cash_secured_put_collateral
 from app.accounting.services.investment_account_resolver import InvestmentAccountResolver
 from app.investing.services.market_price_service import MarketPriceService
 from app.investing.services.option_contract import contract_multiplier
+from app.investing.services.statement_snapshot_service import StatementClosing, save_statement_snapshots
 
 
 router = APIRouter()
@@ -158,6 +159,19 @@ def list_portfolios(
             "base_currency_code": portfolio.base_currency.code,
         })
     return response
+
+
+@router.post("/portfolios/statement-snapshots")
+def import_statement_snapshots(
+    closings: list[StatementClosing] = Body(min_length=1, max_length=48),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    try:
+        return save_statement_snapshots(db, user.id, closings)
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.post("/portfolios", status_code=201)

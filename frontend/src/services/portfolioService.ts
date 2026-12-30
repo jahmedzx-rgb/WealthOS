@@ -68,8 +68,8 @@ export function getConsolidatedPerformanceHistory(period: PortfolioPerformanceHi
   return apiGet<PortfolioPerformanceHistory>(`/portfolios/consolidated/performance-history?period=${period}`)
 }
 
-export type PortfolioMonthEndPosition={portfolio_id:number;portfolio_name:string;security_id:number;symbol:string;name:string;security_type:string;currency_code:string;quantity:number;average_cost:number;total_cost:number;market_price:number|null;market_price_date:string|null;market_value:number|null;unrealized_pl:number|null;total_cost_base:number;market_value_base:number|null;unrealized_pl_base:number|null}
-export type PortfolioMonthEnd={available:boolean;year:number;month:number;as_of_date?:string;valuation_snapshot_date?:string;market_value?:number;total_cost?:number;unrealized_pl?:number;total_return?:number;positions?:PortfolioMonthEndPosition[];historical_portfolio_ids?:number[];positions_complete?:boolean;missing_symbols?:string[]}
+export type PortfolioMonthEndPosition={portfolio_id:number;portfolio_name:string;security_id:number|null;symbol:string;name:string;security_type:string;currency_code:string;quantity:number;average_cost:number;total_cost:number;market_price:number|null;market_price_date:string|null;market_value:number|null;unrealized_pl:number|null;total_cost_base:number;market_value_base:number|null;unrealized_pl_base:number|null}
+export type PortfolioMonthEnd={available:boolean;year:number;month:number;as_of_date?:string;valuation_snapshot_date?:string;cash_balance?:number|null;statement_verified?:boolean;market_value?:number;total_cost?:number;unrealized_pl?:number;total_return?:number;positions?:PortfolioMonthEndPosition[];historical_portfolio_ids?:number[];positions_complete?:boolean;missing_symbols?:string[]}
 export function getConsolidatedMonthEnd(year:number,month:number){return apiGet<PortfolioMonthEnd>(`/portfolios/consolidated/month-end?year=${year}&month=${month}`)}
 export function getPortfolioMonthEnd(portfolioId:number,year:number,month:number){return apiGet<PortfolioMonthEnd>(`/portfolios/${portfolioId}/month-end?year=${year}&month=${month}`)}
 

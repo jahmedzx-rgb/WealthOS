@@ -103,7 +103,7 @@ export default function PositionsTable({
         <tbody>
           {positions.map((position) => (
             <tr
-              key={position.security_id}
+              key={historical ? position.symbol : position.security_id}
               onClick={() => !historical &&
                 navigate(
                   `/portfolios/${position.portfolio_id ?? portfolioId}/positions/${position.security_id}`
