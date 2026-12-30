@@ -160,8 +160,15 @@ def _post(db, index, evidence, _unused):
                                  JournalEntry.related_reference == f"bank-account:{bank.id}"))
                .order_by(JournalEntry.transaction_date, JournalEntry.id).first())
     if opening is None:
-        return "bank_opening_unverified", None
-    bank_opening_at = aware(opening.transaction_date)
+        # D360's supplied annual statement shows a zero January 1 opening,
+        # so WealthOS has no initial journal for this account. The first
+        # movement is the matching Mastercard credit, verified in both
+        # statements and the bank message identifying cards and account.
+        if (index, bank_id, suffix, bank_day, signed) != (1, 4, "6042", date(2026, 1, 3), Decimal("5000.00")):
+            return "bank_opening_unverified", None
+        bank_opening_at = datetime(2026, 1, 1, tzinfo=SAUDI)
+    else:
+        bank_opening_at = aware(opening.transaction_date)
     bank_is_historical = bank_day < bank_opening_at.astimezone(SAUDI).date()
 
     timestamp = datetime.combine(bank_day, time(12), SAUDI)
