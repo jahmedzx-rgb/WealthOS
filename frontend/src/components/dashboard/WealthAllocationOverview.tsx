@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 
 import Card from '../ui/Card'
 import type { PortfolioPosition } from '../../types/portfolio'
-import { useCurrency, type Currency } from '../../context/CurrencyContext'
+import { supportedCurrencies, useCurrency, type Currency } from '../../context/CurrencyContext'
 import FormattedMoney from '../ui/FormattedMoney'
 import type { BalanceItem, Deposit } from '../../services/accountingService'
 import './WealthAllocationOverview.css'
@@ -13,7 +13,7 @@ type Props = {
   allocation: Record<string, number>
   positions: PortfolioPosition[]
   totalValue: number
-  portfolioCurrency?: Currency
+  ledgerCurrency?: Currency
   assetBreakdown?: BalanceItem[]
   deposits?: Deposit[]
   compact?: boolean
@@ -43,7 +43,7 @@ const colors = ['#243f68', '#5274a4', '#16855a', '#b68a26', '#8a94a3', '#725d91'
 const categoryColors:Record<string,string>={DEPOSIT:'#16855a'}
 const categoryRoute=(type:string)=>type==='REAL_ESTATE'?'/properties':type==='DEPOSIT'?'/investing/deposits':type==='CASH'?'/investing/cash':type==='SAVINGS'?'/investing/saving-circles':type==='OTHER_ASSETS'||type==='PRIVATE_CREDIT'?'/investing/alternative-investments':`/investing/positions?type=${encodeURIComponent(type)}`
 
-export default function WealthAllocationOverview({ allocation, positions, totalValue, assetBreakdown=[], deposits=[], compact=false, showLink=true, realEstateReturn=0 }: Props) {
+export default function WealthAllocationOverview({ allocation, positions, totalValue, ledgerCurrency='SAR', assetBreakdown=[], deposits=[], compact=false, showLink=true, realEstateReturn=0 }: Props) {
   const { formatMoney } = useCurrency()
   const { t, language } = useLanguage()
   const normalizedAllocation = new Map<string,number>()
@@ -65,10 +65,10 @@ export default function WealthAllocationOverview({ allocation, positions, totalV
       }
     })
   const ledgerGroups=new Map<string,number>()
+  const ledgerSarRate = supportedCurrencies.find(({ code }) => code === ledgerCurrency)?.sarRate ?? 1
   for(const asset of assetBreakdown){
-    if(asset.code>=1310&&asset.code<=1390)continue
     const type=asset.code===1160?'DEPOSIT':asset.code===1170?'SAVINGS':asset.code===1210?'REAL_ESTATE':asset.code===1175||asset.code>=1110&&asset.code<=1150?'CASH':'OTHER_ASSETS'
-    ledgerGroups.set(type,(ledgerGroups.get(type)??0)+asset.balance)
+    ledgerGroups.set(type,(ledgerGroups.get(type)??0)+asset.balance*ledgerSarRate)
   }
   const depositBalance=deposits.reduce((sum,item)=>sum+item.current_balance,0)
   const depositAnnualReturn=depositBalance?deposits.reduce((sum,item)=>sum+item.current_balance*item.annual_return_rate,0)/depositBalance:0

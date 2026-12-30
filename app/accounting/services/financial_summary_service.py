@@ -273,6 +273,7 @@ class FinancialSummaryService:
                     portfolio_ids.append(portfolio_id)
         realized_price_return_total = Decimal("0.00")
         realized_price_return_by_portfolio: dict[str, Decimal] = {}
+        alternative_book_balance_in_other_investments = Decimal("0.00")
 
         for line, account, entry in rows:
             reference = entry.related_reference or ""
@@ -284,6 +285,10 @@ class FinancialSummaryService:
             accounts[account.id] = account
             if account.account_type == "ASSET":
                 balance = debit - credit
+                if account.code == 1390 and reference.startswith((
+                    "alternative-investment:", "credit-card-portfolio-funding:", "inheritance:", "opening-inheritance:",
+                )):
+                    alternative_book_balance_in_other_investments += balance
                 balances[account.id] = balances.get(account.id, Decimal("0.00")) + balance
                 entry_asset_changes[entry.id] = entry_asset_changes.get(entry.id, Decimal("0.00")) + balance
                 if account.name in self.CASH_ACCOUNT_NAMES:
@@ -525,6 +530,7 @@ class FinancialSummaryService:
             "health_score": int(score),
             "risk_level": risk_level,
             "asset_breakdown": sorted(asset_breakdown, key=lambda item: item["balance"], reverse=True),
+            "alternative_book_balance_in_other_investments": alternative_book_balance_in_other_investments,
             "liability_breakdown": sorted(liability_breakdown, key=lambda item: item["balance"], reverse=True),
             "cash_accounts": sorted(cash_accounts, key=lambda item: item["balance"], reverse=True),
             "recent_activity": recent_activity,

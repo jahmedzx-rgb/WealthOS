@@ -20,6 +20,7 @@ import { useFinancialSummary } from '../hooks/useFinancialSummary'
 import { getConsolidatedPerformanceHistory, type PortfolioPerformanceHistory } from '../services/portfolioService'
 import { useLanguage } from '../context/LanguageContext'
 import { formatDisplayPercent } from '../utils/localeFormat'
+import { marketInvestmentBookBalance, nonMarketAssetBreakdown } from '../utils/wealthValuation'
 
 export default function PortfolioDashboardPage() {
   const { formatMoney } = useCurrency()
@@ -67,6 +68,7 @@ export default function PortfolioDashboardPage() {
         monthly_income: financial.data.monthly_income,
         monthly_expenses: financial.data.monthly_expenses,
         asset_breakdown: financial.data.asset_breakdown,
+        alternative_book_balance_in_other_investments: financial.data.alternative_book_balance_in_other_investments,
         liability_breakdown: financial.data.liability_breakdown,
         cash_accounts: financial.data.cash_accounts,
         recent_activity: financial.data.recent_activity,
@@ -109,14 +111,9 @@ export default function PortfolioDashboardPage() {
   const accountingCurrency = financial.data.base_currency_code as Parameters<typeof formatMoney>[1]
   const accountingSarRate = supportedCurrencies.find(item => item.code === accountingCurrency)?.sarRate ?? 1
   const marketInvestmentsSar=Number(data.summary.market_value)*portfolioSarRate
-  const marketInvestmentBookBalance = (accounts: typeof financial.data.asset_breakdown) => accounts
-    .filter(({ code }) => code >= 1310 && code <= 1390)
-    .reduce((total, { balance }) => total + Number(balance), 0)
-  const bookInvestmentAssets = marketInvestmentBookBalance(financial.data.asset_breakdown)
-  const bookInvestmentLiabilities = marketInvestmentBookBalance(financial.data.liability_breakdown)
   // The portfolio's signed market value includes short positions.
-  const consolidatedNetWorth = Number(financial.data.net_worth) - bookInvestmentAssets
-    + bookInvestmentLiabilities + marketInvestmentsSar / accountingSarRate
+  const consolidatedNetWorth = Number(financial.data.net_worth) - marketInvestmentBookBalance(financial.data)
+    + marketInvestmentsSar / accountingSarRate
   const depositInvestmentsSar=financial.data.deposits.reduce((sum,item)=>sum+Number(item.current_balance)*(supportedCurrencies.find(currency=>currency.code===item.currency_code)?.sarRate??1),0)
   const propertyAssetsSar=financial.data.asset_breakdown.filter(item=>item.code===1210).reduce((sum,item)=>sum+Number(item.balance),0)
   const totalInvestmentsSar=marketInvestmentsSar+depositInvestmentsSar+propertyAssetsSar
@@ -208,7 +205,7 @@ export default function PortfolioDashboardPage() {
 
         <FinancialSnapshot summary={financial.data}/>
 
-        <WealthAllocationOverview allocation={data.allocation_summary} positions={data.positions} totalValue={data.summary.market_value} portfolioCurrency={portfolioCurrency} assetBreakdown={financial.data.asset_breakdown} deposits={financial.data.deposits} realEstateReturn={financial.data.real_estate_return} />
+        <WealthAllocationOverview allocation={data.allocation_summary} positions={data.positions} totalValue={marketInvestmentsSar} ledgerCurrency={accountingCurrency} assetBreakdown={nonMarketAssetBreakdown(financial.data)} deposits={financial.data.deposits} realEstateReturn={financial.data.real_estate_return} />
 
       </main>
     </section>
