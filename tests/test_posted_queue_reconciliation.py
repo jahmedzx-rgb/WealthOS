@@ -38,12 +38,13 @@ def test_queue_links_only_verified_owner_operations_without_posting():
 
         source_text = "SNB · سداد فاتورة بطاقة ائتمانية **1170 مبلغ 2000 SAR مفوتر 125"
         source = draft(11, batch.id, source_text)
-        receipt = draft(12, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR", "2026-01-11")
+        receipt = draft(12, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR\nفي: 11-01-2026", "2026-01-12")
         wrong_biller = draft(13, batch.id, source_text.replace("125", "126"))
         linked_source = draft(14, batch.id, "Matching import reference")
         other_owner = draft(15, other_batch.id, source_text)
         pending = draft(16, batch.id, "Unrelated payment for 2000 SAR")
         auth = draft(17, batch.id, source_text + " · One Time Password Code: 123456")
+        service_name = draft(18, batch.id, "SNB · سداد فاتورة Emirates NBD Payments من بطاقة Visa (1170) مبلغ 2000 SAR")
         stamp = datetime(2026, 1, 10, 12, tzinfo=SAUDI)
         sadad = JournalEntry(user_id=1, description="SADAD confirmed receipt 2026-01-11",
                              transaction_date=stamp, related_reference="credit-card-sadad:1:2")
@@ -56,13 +57,13 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         db.commit()
         request = PostedQueueMatchRequest(date_from=date(2026, 1, 1), date_to=date(2026, 11, 30))
         assert reconcile_posted_queue(db, 1, request) == {
-            "pending": 6, "matched": 3, "linked": 0, "emirates_sadad": 2, "emirates_journals": 1,
+            "pending": 7, "matched": 4, "linked": 0, "emirates_sadad": 3, "emirates_journals": 1,
         }
         apply = request.model_copy(update={"preview": False})
         assert reconcile_posted_queue(db, 1, apply) == {
-            "pending": 3, "matched": 3, "linked": 3, "emirates_sadad": 2, "emirates_journals": 1,
+            "pending": 3, "matched": 4, "linked": 4, "emirates_sadad": 3, "emirates_journals": 1,
         }
-        assert source.matched_entity_id == receipt.matched_entity_id == sadad.id
+        assert source.matched_entity_id == receipt.matched_entity_id == service_name.matched_entity_id == sadad.id
         assert linked_source.matched_entity_id == imported.id
         assert all(row.status == "PENDING" for row in (wrong_biller, other_owner, pending, auth))
         assert db.query(JournalEntry).count() == 2

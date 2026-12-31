@@ -23,10 +23,11 @@ _IMPORTED_REFERENCE = re.compile(r"(?:account-transfer|bank-income:\d+|deposit-i
 _CARD_PAYMENT = re.compile(r"credit-card-sadad:(\d+):(\d+)$")
 _RECEIPT_DAY = re.compile(r"confirmed receipt (\d{4}-\d{2}-\d{2})$")
 _SADAD = re.compile(r"سداد\s+(?:فاتورة|فاتوره)|bill\s*payment|sadad", re.I)
-_BILLER_125 = re.compile(r"(?:مفوتر|biller)\s*[:\s-]*125\b|Emirates NBD Payments\s*-\s*125\b", re.I)
+_BILLER_125 = re.compile(r"(?:مفوتر|biller)\s*[:\s-]*125\b|\bEmirates\s+NBD\s+Payments\b", re.I)
 _CARD_SUFFIX = re.compile(r"(?:بطاقة|بطاقه|card)[^0-9\n]{0,32}(\d{4})(?!\d)", re.I)
 _ENBD_SENDER = re.compile(r"^(?:emirates\s*nbd|emiratesnbdsa|enbd)\s*·", re.I)
 _ENBD_RECEIPT = re.compile(r"تأكيد\s+السداد|تم\s+استلام\s+(?:السداد|دفعة)|payment\s+(?:received|confirmation)", re.I)
+_NOTICE_RECEIPT_DATE = re.compile(r"(?:^|\n)\s*(?:في|date|on)\s*:\s*(\d{2}[-/]\d{2}[-/]\d{4})\b", re.I)
 _NONFINANCIAL = re.compile(r"رفض|مرفوض|فشل|declined|rejected|unsuccessful|reversal|عكس\s+السداد", re.I)
 
 
@@ -40,6 +41,16 @@ def _operation_day(value: str | None) -> date | None:
     except ValueError:
         return None
     return stamp.astimezone(SAUDI).date() if stamp.tzinfo else stamp.date()
+
+
+def _receipt_day(body: str, default: date) -> date | None:
+    match = _NOTICE_RECEIPT_DATE.search(body)
+    if not match:
+        return default
+    try:
+        return datetime.strptime(match[1].replace("/", "-"), "%d-%m-%Y").date()
+    except ValueError:
+        return None
 
 
 def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchRequest) -> dict:
@@ -126,7 +137,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                     matching_payment.update(known_sadads[last4, day, amount])
             if (_ENBD_SENDER.search(body) and _ENBD_RECEIPT.search(body)
                     and set(_CARD_SUFFIX.findall(body)) & {"2750", "0972"}):
-                matching_payment.update(known_receipts[day, amount])
+                matching_payment.update(known_receipts[_receipt_day(body, day), amount])
         if len(matching_payment) == 1:
             matches.append((op, by_id[next(iter(matching_payment))], True))
         elif not matching_payment and pending_memos[memo_key] == 1 and len(memos[memo_key]) == 1:
