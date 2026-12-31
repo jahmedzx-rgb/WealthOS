@@ -105,7 +105,7 @@ class CardPaymentService:
         self.db.refresh(entry)
         return entry
 
-    def _execute_in_statement_history(self, request: CardPaymentRequest):
+    def execute_in_statement_history(self, request: CardPaymentRequest, *, auto_commit: bool = True):
         assert request.payment_credit_card_id is not None
         stamp = aware(request.transaction_date)
         now = datetime.now(UTC)
@@ -184,8 +184,9 @@ class CardPaymentService:
         if target_statement is not None:
             target.current_balance -= request.amount
             target.statement_balance = max(target_statement - request.amount, Decimal("0"))
-        self.db.commit()
-        self.db.refresh(entry)
+        if auto_commit:
+            self.db.commit()
+            self.db.refresh(entry)
         return entry
 
     def execute(
@@ -193,7 +194,7 @@ class CardPaymentService:
         request: CardPaymentRequest,
     ):
         if request.record_in_history or request.source_included_in_statement_on or request.target_included_in_statement_on:
-            return self._execute_in_statement_history(request)
+            return self.execute_in_statement_history(request)
         card = self.db.query(CreditCardAccount).filter(
             CreditCardAccount.id == request.credit_card_id,
             CreditCardAccount.user_id == self.user_id,

@@ -15,6 +15,7 @@ from app.accounting.services.card_purchase_history import (
     HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, reconcile_card_purchases, set_historical_card_opening,
 )
 from app.accounting.services.card_statement_service import SAUDI
+from app.accounting.services.historical_card_payments import HistoricalCardPaymentBatch, reconcile_historical_card_payments
 from app.accounting.services.ledger_service import LedgerService
 from app.core.models.user import User
 from app.database.base import Base
@@ -71,3 +72,24 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         again = reconcile_card_purchases(db, 1, card.id, request)
         assert [row['status'] for row in again['rows']] == ["review_existing", "already_recorded"]
         assert db.query(JournalEntry).count() == 6
+
+        source = CreditCardAccount(user_id=1, issuer_bank="Other bank", card_name="Signature", last4="1170",
+                                   currency_code="SAR", credit_limit=1000, current_balance=500, statement_balance=450,
+                                   auto_statement_started_at=baseline, auto_statement_opening_balance=450)
+        db.add(source)
+        db.flush()
+        batch = HistoricalCardPaymentBatch(payments=[
+            {"source_last4": "1170", "paid_on": "2026-08-15", "received_on": "2026-08-16", "amount": "30.00"},
+            {"source_last4": "1170", "paid_on": "2026-09-07", "received_on": "2026-09-08", "amount": "45.00"},
+        ])
+        result = reconcile_historical_card_payments(db, 1, card.id, batch)
+        assert [row["status"] for row in result["rows"]] == ["ready", "needs_statement"]
+        commit = batch.model_copy(update={"preview": False})
+        result = reconcile_historical_card_payments(db, 1, card.id, commit)
+        assert [row["status"] for row in result["rows"]] == ["posted", "needs_statement"]
+        assert db.query(JournalEntry).count() == 9
+        assert card.current_balance == Decimal("750")
+        assert source.current_balance == Decimal("500")
+        result = reconcile_historical_card_payments(db, 1, card.id, commit)
+        assert [row["status"] for row in result["rows"]] == ["already_recorded", "needs_statement"]
+        assert db.query(JournalEntry).count() == 9
