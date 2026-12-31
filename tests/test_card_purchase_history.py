@@ -1,0 +1,62 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+import app.database.model_registry  # noqa: F401
+from app.accounting.models.account import Account
+from app.accounting.models.credit_card_account import CreditCardAccount
+from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_line import JournalLine
+from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.services.card_purchase_history import HistoricalCardPurchases, StatementPurchase, reconcile_card_purchases
+from app.accounting.services.card_statement_service import SAUDI
+from app.accounting.services.ledger_service import LedgerService
+from app.core.models.user import User
+from app.database.base import Base
+
+
+def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchanged():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        baseline = datetime(2026, 9, 6, 8, tzinfo=SAUDI)
+        accounts = {code: Account(code=code, name=name, account_type=kind, normal_balance=normal) for code, name, kind, normal in (
+            (2110, "Credit Cards", "LIABILITY", "CREDIT"), (3150, "Opening Balance Equity", "EQUITY", "CREDIT"),
+            (5900, "Other Expenses", "EXPENSE", "DEBIT"),
+        )}
+        db.add_all([User(id=1, email="owner@example.com", full_name="Owner"), *accounts.values()])
+        card = CreditCardAccount(user_id=1, issuer_bank="ENBD", card_name="Infinite", last4="2750",
+                                 currency_code="SAR", credit_limit=1000, current_balance=750, statement_balance=600,
+                                 auto_statement_started_at=baseline, auto_statement_opening_balance=600)
+        db.add(card)
+        db.flush()
+        ledger = LedgerService(db)
+        ledger.post(user_id=1, description="Opening", transaction_date=baseline, related_reference=f"credit-card:{card.id}",
+                    lines=[JournalLineInput(account_id=accounts[3150].id, debit=600),
+                           JournalLineInput(account_id=accounts[2110].id, credit=600)])
+        ledger.post(user_id=1, description="Old receipt", transaction_date=datetime(2026, 8, 10, 12, tzinfo=SAUDI),
+                    related_reference=f"credit-card-expense:{card.id}",
+                    lines=[JournalLineInput(account_id=accounts[5900].id, debit=20),
+                           JournalLineInput(account_id=accounts[2110].id, credit=20)])
+        db.commit()
+        rows = [StatementPurchase(purchased_on=date(2026, 8, 10), posted_on=date(2026, 8, 11), merchant="Shop", amount=20),
+                StatementPurchase(purchased_on=date(2026, 8, 11), posted_on=date(2026, 8, 12), merchant="Cafe", amount=15)]
+        with pytest.raises(ValueError, match="existing opening balance"):
+            reconcile_card_purchases(db, 2, card.id, HistoricalCardPurchases(purchases=rows))
+        preview = reconcile_card_purchases(db, 1, card.id, HistoricalCardPurchases(purchases=rows))
+        assert [row['status'] for row in preview['rows']] == ["review_existing", "ready"]
+        assert db.query(JournalEntry).count() == 2
+
+        request = HistoricalCardPurchases(purchases=rows, preview=False)
+        posted = reconcile_card_purchases(db, 1, card.id, request)
+        assert [row['status'] for row in posted['rows']] == ["review_existing", "posted"]
+        assert db.query(JournalEntry).count() == 4
+        assert card.current_balance == Decimal('750')
+        lines = db.query(JournalLine).filter(JournalLine.account_id == accounts[2110].id).all()
+        assert sum(line.credit - line.debit for line in lines) == Decimal('620')
+        again = reconcile_card_purchases(db, 1, card.id, request)
+        assert [row['status'] for row in again['rows']] == ["review_existing", "already_recorded"]
+        assert db.query(JournalEntry).count() == 4

@@ -72,6 +72,7 @@ from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescri
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.credit_card_account import ArchivedCardRecipientCorrection, CreditCardAccountRequest, CreditCardBalanceAdjustmentRequest, CreditCardUpdateRequest, HistoricalCreditCardRequest
 from app.accounting.services.card_payment_service import CardPaymentService
+from app.accounting.services.card_purchase_history import HistoricalCardPurchases, reconcile_card_purchases
 from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
 from app.accounting.schemas.bank_account import BankAccountRequest, BankAccountUpdateRequest, BankOpeningBalanceRequest
 from app.accounting.bank_identifiers import mask_bank_account_identifier, normalize_bank_account_identifier
@@ -962,6 +963,15 @@ def correct_archived_card_recipient(entry_id: int, request: ArchivedCardRecipien
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return {"id": entry.id, "description": entry.description, "related_reference": entry.related_reference}
+
+
+@router.post("/credit-cards/{card_id}/historical-purchases")
+def reconcile_credit_card_purchases(card_id: int, request: HistoricalCardPurchases, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return reconcile_card_purchases(db, user.id, card_id, request)
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/credit-cards/{card_id}/payments")
