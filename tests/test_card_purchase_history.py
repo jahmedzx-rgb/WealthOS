@@ -11,7 +11,9 @@ from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.journal import JournalLineInput
-from app.accounting.services.card_purchase_history import HistoricalCardPurchases, StatementPurchase, reconcile_card_purchases
+from app.accounting.services.card_purchase_history import (
+    HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, reconcile_card_purchases, set_historical_card_opening,
+)
 from app.accounting.services.card_statement_service import SAUDI
 from app.accounting.services.ledger_service import LedgerService
 from app.core.models.user import User
@@ -54,9 +56,18 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         posted = reconcile_card_purchases(db, 1, card.id, request)
         assert [row['status'] for row in posted['rows']] == ["review_existing", "posted"]
         assert db.query(JournalEntry).count() == 4
+        opening = HistoricalCardOpening(opening_date=date(2026, 1, 1), opening_balance=Decimal("545"))
+        assert set_historical_card_opening(db, 1, card.id, opening)["status"] == "ready"
+        assert db.query(JournalEntry).count() == 4
+        confirm = opening.model_copy(update={"preview": False})
+        assert set_historical_card_opening(db, 1, card.id, confirm)["status"] == "recorded"
+        assert db.query(JournalEntry).count() == 6
+        assert set_historical_card_opening(db, 1, card.id, confirm)["status"] == "recorded"
+        assert db.query(JournalEntry).count() == 6
+        assert card.auto_statement_opening_balance == Decimal("550")
         assert card.current_balance == Decimal('750')
         lines = db.query(JournalLine).filter(JournalLine.account_id == accounts[2110].id).all()
         assert sum(line.credit - line.debit for line in lines) == Decimal('620')
         again = reconcile_card_purchases(db, 1, card.id, request)
         assert [row['status'] for row in again['rows']] == ["review_existing", "already_recorded"]
-        assert db.query(JournalEntry).count() == 4
+        assert db.query(JournalEntry).count() == 6

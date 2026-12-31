@@ -145,6 +145,9 @@ export const getCreditCardPaymentHistory=(id:number)=>apiGet<{card:CreditCardAcc
 export type HistoricalCardPurchase = { purchased_on:string; posted_on:string; amount:string; merchant:string; occurrence:number }
 export type HistoricalCardPurchaseResult = { opening_date:string; card_balance:number; rows:Array<{date:string; merchant:string; amount:number; status:string; journal_entry_id?:number}> }
 export const reconcileHistoricalCardPurchases = (cardId:number,purchases:HistoricalCardPurchase[],preview:boolean) => apiPost<HistoricalCardPurchaseResult>(`/accounting/credit-cards/${cardId}/historical-purchases`,{purchases,preview})
+export const setHistoricalCardOpening = (cardId: number, opening_date: string, opening_balance: string, preview: boolean) =>
+  apiPost<{ opening_date: string; opening_balance: string; current_balance: string; status: 'ready' | 'recorded' }>(
+    `/accounting/credit-cards/${cardId}/historical-opening`, { opening_date, opening_balance, preview })
 export const updateCreditCardPaymentDate=(cardId:number,entryId:number,transactionDate:string)=>apiPatch<{id:number;transaction_date:string;message:string}>(`/accounting/credit-cards/${cardId}/payments/${entryId}`,{transaction_date:transactionDate})
 export const deleteCreditCardPayment=(cardId:number,entryId:number)=>apiDelete(`/accounting/credit-cards/${cardId}/payments/${entryId}`)
 export const adjustCreditCardBalance = (id:number,request:{corrected_balance:number;adjustment_date:string;reason:string}) => apiPost<CreditCardAccount>(`/accounting/credit-cards/${id}/balance-adjustment`,request)

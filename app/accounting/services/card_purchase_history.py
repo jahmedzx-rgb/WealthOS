@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from hashlib import sha256
 
@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.accounting.models.account import Account
 from app.accounting.models.credit_card_account import CreditCardAccount
-from app.accounting.models.journal_entry import JournalEntry
+from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescriptionAudit
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.models.month_close import MonthClose
 from app.accounting.schemas.journal import JournalLineInput
@@ -29,7 +29,13 @@ class HistoricalCardPurchases(BaseModel):
     preview: bool = True
 
 
-def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: HistoricalCardPurchases) -> dict:
+class HistoricalCardOpening(BaseModel):
+    opening_date: date
+    opening_balance: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    preview: bool = True
+
+
+def card_opening_checkpoint(db: Session, user_id: int, card_id: int):
     card = db.query(CreditCardAccount).filter_by(user_id=user_id, id=card_id, is_active=True).with_for_update().one_or_none()
     if card is None or not card.auto_statement_started_at or card.currency_code != "SAR":
         raise ValueError("A SAR card with an existing opening balance is required.")
@@ -37,10 +43,14 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
     baseline_day = baseline.astimezone(SAUDI).date()
     accounts = AccountResolver(db)
     liability = accounts.get_by_code(2110)
+    reference = f"opening-credit-card:{card.id}"
+    checkpoint_reference = reference + ":statement-start-checkpoint"
+    checkpoint = db.query(JournalEntry.id).filter_by(user_id=user_id, related_reference=checkpoint_reference).first()
+    references = (checkpoint_reference,) if checkpoint else (reference, f"credit-card:{card.id}")
     opening = (db.query(JournalEntry, JournalLine)
                .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
                .filter(JournalEntry.user_id == user_id,
-                       JournalEntry.related_reference.in_((f"opening-credit-card:{card.id}", f"credit-card:{card.id}")),
+                       JournalEntry.related_reference.in_(references),
                        JournalLine.account_id == liability.id, JournalLine.credit > 0).all())
     if len(opening) != 1 or aware(opening[0][0].transaction_date).astimezone(SAUDI).date() != baseline_day:
         raise ValueError("A single opening journal must match the card's opening date.")
@@ -51,6 +61,64 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
                            JournalLine.debit == opening_debt.credit, JournalLine.credit == 0).one_or_none())
     if equity_line is None:
         raise ValueError("The opening journal must contain the corresponding opening equity debit.")
+    return card, baseline, baseline_day, liability, opening_entry, opening_debt, equity_line
+
+
+def set_historical_card_opening(db: Session, user_id: int, card_id: int, request: HistoricalCardOpening) -> dict:
+    card, baseline, baseline_day, liability, checkpoint, opening_debt, equity = card_opening_checkpoint(db, user_id, card_id)
+    if request.opening_date >= baseline_day:
+        raise ValueError("The opening date must be earlier than the existing statement checkpoint.")
+    reference = f"opening-credit-card:{card.id}"
+    result = {"opening_date": request.opening_date, "opening_balance": request.opening_balance,
+              "checkpoint_date": baseline_day, "checkpoint_balance": opening_debt.credit,
+              "current_balance": card.current_balance}
+    if checkpoint.related_reference == reference + ":statement-start-checkpoint":
+        existing = (db.query(JournalEntry, JournalLine)
+                    .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+                    .filter(JournalEntry.user_id == user_id, JournalEntry.related_reference == reference,
+                            JournalLine.account_id == liability.id).one())
+        if (aware(existing[0].transaction_date).astimezone(SAUDI).date() != request.opening_date
+                or existing[1].credit != request.opening_balance):
+            raise ValueError("A different historical opening is already confirmed.")
+        return {**result, "status": "recorded"}
+    if db.query(MonthClose.id).filter(MonthClose.user_id == user_id, MonthClose.status == "CLOSED",
+                                      MonthClose.period_start <= baseline_day,
+                                      MonthClose.period_end >= request.opening_date).first():
+        raise ValueError("A closed accounting period overlaps the affected balance history.")
+    if request.preview:
+        return {**result, "status": "ready"}
+
+    previous_description = checkpoint.description
+    checkpoint.description = f"Statement balance checkpoint · {card.card_name} •• {card.last4} · {baseline_day}"
+    checkpoint.related_reference = reference + ":statement-start-checkpoint"
+    db.add(JournalEntryDescriptionAudit(journal_entry_id=checkpoint.id, user_id=user_id,
+                                       previous_description=previous_description, new_description=checkpoint.description))
+    ledger = LedgerService(db)
+    ledger.post(
+        user_id=user_id, transaction_date=datetime.combine(request.opening_date, time.min, UTC),
+        related_reference=reference,
+        description=f"Statement-confirmed opening · {card.card_name} •• {card.last4} · {request.opening_date}",
+        lines=[JournalLineInput(account_id=equity.account_id, debit=request.opening_balance),
+               JournalLineInput(account_id=liability.id, credit=request.opening_balance)],
+    )
+    ledger.post(
+        user_id=user_id, transaction_date=baseline,
+        related_reference=reference + ":statement-start-opening-offset",
+        description=f"Historical opening offset in statement checkpoint · {card.card_name} •• {card.last4} · JE-{checkpoint.id}",
+        lines=[JournalLineInput(account_id=liability.id, debit=request.opening_balance),
+               JournalLineInput(account_id=equity.account_id, credit=request.opening_balance)],
+    )
+    db.commit()
+    return {**result, "status": "recorded"}
+
+
+def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: HistoricalCardPurchases) -> dict:
+    card, baseline, baseline_day, liability, checkpoint, _, equity_line = card_opening_checkpoint(db, user_id, card_id)
+    accounts = AccountResolver(db)
+    historical_opening = None
+    if checkpoint.related_reference == f"opening-credit-card:{card.id}:statement-start-checkpoint":
+        entry = db.query(JournalEntry).filter_by(user_id=user_id, related_reference=f"opening-credit-card:{card.id}").one()
+        historical_opening = aware(entry.transaction_date).astimezone(SAUDI).date()
 
     purchase_ref = f"credit-card-expense:{card.id}"
     marker = f"opening-credit-card:{card.id}:historical-purchase:"
@@ -69,6 +137,8 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
     for item in request.purchases:
         if not item.purchased_on <= item.posted_on < baseline_day:
             raise ValueError("Every purchase and its bank posting must predate the opening balance.")
+        if historical_opening and item.posted_on < historical_opening:
+            raise ValueError("The bank posting predates the confirmed historical opening balance.")
         merchant = " ".join(item.merchant.split())
         fingerprint = f"{item.purchased_on}|{item.posted_on}|{item.amount:.2f}|{merchant.casefold()}|{item.occurrence}"
         reference = marker + sha256(fingerprint.encode()).hexdigest()[:24]

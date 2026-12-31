@@ -72,7 +72,9 @@ from app.accounting.models.journal_entry import JournalEntry, JournalEntryDescri
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.credit_card_account import ArchivedCardRecipientCorrection, CreditCardAccountRequest, CreditCardBalanceAdjustmentRequest, CreditCardUpdateRequest, HistoricalCreditCardRequest
 from app.accounting.services.card_payment_service import CardPaymentService
-from app.accounting.services.card_purchase_history import HistoricalCardPurchases, reconcile_card_purchases
+from app.accounting.services.card_purchase_history import (
+    HistoricalCardOpening, HistoricalCardPurchases, reconcile_card_purchases, set_historical_card_opening,
+)
 from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
 from app.accounting.schemas.bank_account import BankAccountRequest, BankAccountUpdateRequest, BankOpeningBalanceRequest
 from app.accounting.bank_identifiers import mask_bank_account_identifier, normalize_bank_account_identifier
@@ -974,6 +976,16 @@ def reconcile_credit_card_purchases(card_id: int, request: HistoricalCardPurchas
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
+@router.post("/credit-cards/{card_id}/historical-opening")
+def confirm_historical_card_opening(card_id: int, request: HistoricalCardOpening,
+                                    db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return set_historical_card_opening(db, user.id, card_id, request)
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.get("/credit-cards/{card_id}/payments")
 def credit_card_payment_history(card_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     card = db.query(CreditCardAccount).filter(CreditCardAccount.id == card_id, CreditCardAccount.user_id == user.id).first()
@@ -1035,6 +1047,8 @@ def credit_card_payment_history(card_id: int, db: Session = Depends(get_db), use
             liability_lines = db.query(JournalLine).join(Account, JournalLine.account_id == Account.id).filter(JournalLine.journal_entry_id == entry.id, Account.code == 2110).all()
             effect = sum(((line.credit or 0) - (line.debit or 0) for line in liability_lines), 0)
             category = "PURCHASE" if reference.startswith("credit-card-expense:") else "CASHBACK" if reference.startswith("credit-card-cashback:") else "ADJUSTMENT" if reference.startswith("credit-card-adjustment:") else "OPENING_BALANCE"
+            if reference.startswith(f"opening-credit-card:{card_id}:statement-start-"):
+                category = "ADJUSTMENT"
             counterpart = None
         transactions.append({"id": entry.id, "transaction_date": entry.transaction_date, "amount": abs(effect), "balance_effect": effect,
                              "category": category, "counterpart": counterpart, "description": entry.description,
