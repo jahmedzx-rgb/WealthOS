@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.database.engine import get_db
 from app.document_imports.models import ImportBatch, ImportedOperation
+from app.document_imports.posted_reconciliation import PostedQueueMatchRequest, reconcile_posted_queue
 from app.document_imports.classification_feedback import operation_feedback_key
 from app.document_imports.expense_feedback import (
     HOUSE_MAID_CATEGORY,
@@ -381,6 +382,16 @@ def pending_operations_page(
         "fields_detected": fields_detected,
         "reminders_due": sum(1 for batch in batches if reminder_is_due(batch.next_reminder_at)),
     }
+
+
+@router.post("/operations/reconcile-posted")
+def reconcile_posted_operations(request: PostedQueueMatchRequest, db: Session = Depends(get_db),
+                                user: User = Depends(current_user)):
+    try:
+        return reconcile_posted_queue(db, user.id, request)
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/batches")

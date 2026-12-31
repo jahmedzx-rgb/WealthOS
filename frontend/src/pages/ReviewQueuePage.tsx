@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronsLeft, ChevronsRight, FileSpreadsheet, TriangleAlert, EyeOff, Trash2, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import PageNavigation from '../components/ui/PageNavigation'
+import PostedQueueReconciliation from '../components/PostedQueueReconciliation'
 import { useLanguage } from '../context/LanguageContext'
 import { deleteImportBatch, getPendingReviewPage, reclassifyPendingTransfers, updateImportedOperation, updateImportedOperationType, type PendingReviewBatch, type PendingReviewFilters, type PendingReviewItem, type PendingReviewPage } from '../services/importReviewService'
 import { repairSpecificMobileOperations } from '../services/mobileBridgeService'
@@ -76,6 +77,7 @@ export default function ReviewQueuePage(){
   return <section className="review-queue">
     <header><div><p>{t('Accounting workspace')}</p><h1>{t('Review Queue')}</h1><span>{t('Review phone-synced operations before they are posted to the General Ledger.')}</span></div><PageNavigation/></header>
     <div className="review-queue__stats"><article><span>{t('Pending review')}</span><strong>{formatDisplayInteger(data.total,language)}</strong><small>{t('Across')} {formatDisplayInteger(data.batches.length,language)} {t('files')}</small></article><article><span>{t('Fields detected')}</span><strong>{formatDisplayInteger(data.fields_detected,language)}</strong><small>{t('Signals found, not measured accuracy')}</small></article><article><span>{t('Reminders due')}</span><strong>{formatDisplayInteger(data.reminders_due,language)}</strong><small>{t('Every 3 days')}</small></article></div>
+    <PostedQueueReconciliation onLinked={() => void load(page)}/>
     <section className="review-queue__panel"><div className="review-queue__head"><div><h2>{t('Phone-synced operations')}</h2><p>{t('Drafts only — nothing below has been posted.')}</p></div><button type="button" onClick={()=>void load(page)}>{t('Refresh')}</button></div>
       {loading?<p>{t('Loading review queue…')}</p>:error?<p className="review-queue__error">{error}</p>:!data.items.length?<div className="review-queue__empty"><CheckCircle2 size={22}/><strong>{t('No pending operations')}</strong><span>{t('Your review queue is clear.')}</span></div>:<div className="review-queue__timeline">
         {pagination('top')}

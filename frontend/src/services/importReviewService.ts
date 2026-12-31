@@ -16,3 +16,7 @@ export function deleteImportBatch(id:number){return apiDelete(`/imports/batches/
 export function updateImportedOperation(id:number,status:'IGNORED'){return apiPatch<{id:number;status:string}>(`/imports/operations/${id}/${status}`)}
 export function updateImportedOperationType(id:number,operationType:string){return apiPatch<SavedImportOperation>(`/imports/operations/${id}/type`,{operation_type:operationType})}
 export function confirmImportedOperation(id:number,postingReference:string,matchedEntityType?:string,matchedEntityId?:number){return apiPost<{id:number;status:string;posting_reference:string}>(`/imports/operations/${id}/confirm`,{posting_reference:postingReference,matched_entity_type:matchedEntityType,matched_entity_id:matchedEntityId})}
+export function reconcilePostedQueue(dateFrom: string, dateTo: string, preview: boolean) {
+  return apiPost<{pending: number; matched: number; linked: number; emirates_sadad: number; emirates_journals: number}>(
+    '/imports/operations/reconcile-posted', {date_from: dateFrom, date_to: dateTo, preview})
+}
