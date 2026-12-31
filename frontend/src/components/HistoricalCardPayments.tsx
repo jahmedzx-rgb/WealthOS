@@ -15,11 +15,13 @@ export default function HistoricalCardPayments({ cardId, onPosted }: { cardId: n
     setError('')
     try {
       const payments = source.trim().split(/\r?\n/).map(line => {
-        const [source_last4, paid_on, received_on, amount, ...extra] = line.split('\t')
-        if (!source_last4 || !paid_on || !received_on || !amount || extra.length) {
+        const [source, paid_on, received_on, amount, ...extra] = line.split('\t')
+        const sourceMatch = /^(?:(\d+)\/)?(\d{4})$/.exec(source)
+        if (!sourceMatch || !paid_on || !received_on || !amount || extra.length) {
           throw new Error(ar ? 'أدخل أربعة حقول مفصولة بعلامة تبويب في كل سطر.' : 'Enter four tab-separated fields per row.')
         }
-        return { source_last4, paid_on, received_on, amount }
+        const [, bankId, source_last4] = sourceMatch
+        return { source_last4, source_bank_id: bankId ? Number(bankId) : undefined, paid_on, received_on, amount }
       })
       const next = await reconcileHistoricalCardPayments(cardId, payments, preview)
       setResult(next)
@@ -42,12 +44,13 @@ export default function HistoricalCardPayments({ cardId, onPosted }: { cardId: n
     needs_statement: ar ? 'يحتاج كشفًا يغطي السداد' : 'Needs a statement covering the payment',
     needs_source: ar ? 'بطاقة السداد غير محددة' : 'Funding card is unconfirmed',
     closed_period: ar ? 'فترة محاسبية مغلقة' : 'Closed accounting period',
+    insufficient_bank_balance: ar ? 'رصيد الحساب لا يسمح بالسداد' : 'Source bank balance is insufficient',
   }
 
   return <details className="card-payment-history__panel">
     <summary>{ar ? 'مطابقة سدادات البطاقات السابقة' : 'Reconcile historical card payments'}</summary>
     <label>
-      {ar ? 'بطاقة السداد (آخر أربعة أرقام)، تاريخ الدفع، تاريخ وصوله، المبلغ' : 'Source last four, paid date, receipt date, amount'}
+      {ar ? 'آخر أربعة أرقام للمصدر (معرّف الحساب/آخر أربعة أرقام للسداد البنكي)، تاريخ الدفع، تاريخ وصوله، المبلغ' : 'Source last four (account ID/last four for a bank), paid date, receipt date, amount'}
       <textarea aria-label={ar ? 'سطور السدادات' : 'Payment match rows'} rows={5} dir="ltr" value={source} disabled={busy}
         onChange={event => { setSource(event.target.value); setResult(null) }}/>
     </label>
@@ -57,6 +60,9 @@ export default function HistoricalCardPayments({ cardId, onPosted }: { cardId: n
     {result && <p role="status">{ar
       ? `جاهز ${ready.length}، مرحّل ${posted.length}، مسجّل سابقًا ${existing.length}، معلّق ${held.length}، المجموع ${total.toFixed(2)} ريال.`
       : `Ready ${ready.length}, posted ${posted.length}, already recorded ${existing.length}, held ${held.length}. Total ${total.toFixed(2)} SAR.`}</p>}
+    {result && Object.entries(result.bank_balances ?? {}).map(([id, balance]) => <p key={id}>
+      {ar ? 'رصيد الحساب' : 'Bank balance'} •• {result.rows.find(row => String(row.source_bank_id) === id)?.source_last4} · {balance} SAR
+    </p>)}
     {ready.length > 0 && <button type="button" disabled={busy} onClick={() => void reconcile(false)}>
       {ar ? 'ترحيل السدادات المؤكدة' : 'Post ready payments'}
     </button>}

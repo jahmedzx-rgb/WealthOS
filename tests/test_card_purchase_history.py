@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 import app.database.model_registry  # noqa: F401
 from app.accounting.models.account import Account
+from app.accounting.models.bank_account import BankAccount
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
@@ -28,6 +29,7 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         baseline = datetime(2026, 9, 6, 8, tzinfo=SAUDI)
         accounts = {code: Account(code=code, name=name, account_type=kind, normal_balance=normal) for code, name, kind, normal in (
             (2110, "Credit Cards", "LIABILITY", "CREDIT"), (3150, "Opening Balance Equity", "EQUITY", "CREDIT"),
+            (1120, "Bank Accounts", "ASSET", "DEBIT"),
             (5900, "Other Expenses", "EXPENSE", "DEBIT"),
         )}
         db.add_all([User(id=1, email="owner@example.com", full_name="Owner"), *accounts.values()])
@@ -88,8 +90,27 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         result = reconcile_historical_card_payments(db, 1, card.id, commit)
         assert [row["status"] for row in result["rows"]] == ["posted", "needs_statement"]
         assert db.query(JournalEntry).count() == 9
+
+        bank = BankAccount(user_id=1, bank_name="D360", account_type="CURRENT", account_name="Current",
+                           account_identifier="6042", account_identifier_normalized="6042", current_balance=100)
+        db.add(bank)
+        db.flush()
+        bank_batch = HistoricalCardPaymentBatch(payments=[
+            {"source_bank_id": bank.id, "source_last4": "6042", "paid_on": "2026-08-19",
+             "received_on": "2026-08-20", "amount": "35.00"},
+        ])
+        assert reconcile_historical_card_payments(db, 1, card.id, bank_batch)["rows"][0]["status"] == "ready"
+        commit_bank = bank_batch.model_copy(update={"preview": False})
+        bank_result = reconcile_historical_card_payments(db, 1, card.id, commit_bank)
+        assert bank_result["rows"][0]["status"] == "posted"
+        assert bank_result["bank_balances"][bank.id] == Decimal("65")
+        assert card.current_balance == Decimal("750")
+        again_bank = reconcile_historical_card_payments(db, 1, card.id, commit_bank)
+        assert again_bank["rows"][0]["status"] == "already_recorded"
+        assert bank.current_balance == Decimal("65")
+        assert db.query(JournalEntry).count() == 11
         assert card.current_balance == Decimal("750")
         assert source.current_balance == Decimal("500")
         result = reconcile_historical_card_payments(db, 1, card.id, commit)
         assert [row["status"] for row in result["rows"]] == ["already_recorded", "needs_statement"]
-        assert db.query(JournalEntry).count() == 9
+        assert db.query(JournalEntry).count() == 11
