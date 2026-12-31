@@ -30,7 +30,7 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         db.add_all([User(id=1, email="owner@example.com", full_name="Owner"), *accounts.values()])
         card = CreditCardAccount(user_id=1, issuer_bank="ENBD", card_name="Infinite", last4="2750",
                                  currency_code="SAR", credit_limit=1000, current_balance=750, statement_balance=600,
-                                 auto_statement_started_at=baseline, auto_statement_opening_balance=600)
+                                 auto_statement_started_at=baseline, auto_statement_opening_balance=550)
         db.add(card)
         db.flush()
         ledger = LedgerService(db)

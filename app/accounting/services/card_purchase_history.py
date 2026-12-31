@@ -42,9 +42,15 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
                .filter(JournalEntry.user_id == user_id,
                        JournalEntry.related_reference.in_((f"opening-credit-card:{card.id}", f"credit-card:{card.id}")),
                        JournalLine.account_id == liability.id, JournalLine.credit > 0).all())
-    if (len(opening) != 1 or aware(opening[0][0].transaction_date).astimezone(SAUDI).date() != baseline_day
-            or opening[0][1].credit != card.auto_statement_opening_balance):
-        raise ValueError("The original opening journal must match the card's statement baseline.")
+    if len(opening) != 1 or aware(opening[0][0].transaction_date).astimezone(SAUDI).date() != baseline_day:
+        raise ValueError("A single opening journal must match the card's opening date.")
+    # The issued statement balance can be updated independently of opening debt.
+    opening_entry, opening_debt = opening[0]
+    equity_line = (db.query(JournalLine).join(Account, Account.id == JournalLine.account_id)
+                   .filter(JournalLine.journal_entry_id == opening_entry.id, Account.code.in_((3150, 3200)),
+                           JournalLine.debit == opening_debt.credit, JournalLine.credit == 0).one_or_none())
+    if equity_line is None:
+        raise ValueError("The opening journal must contain the corresponding opening equity debit.")
 
     purchase_ref = f"credit-card-expense:{card.id}"
     marker = f"opening-credit-card:{card.id}:historical-purchase:"
@@ -56,7 +62,6 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
                        .filter(JournalEntry.user_id == user_id, JournalEntry.related_reference.startswith(marker)).all()}
     closed = db.query(MonthClose).filter_by(user_id=user_id, status="CLOSED").all()
     history_expense = accounts.get_by_code(5900)
-    equity = accounts.get_by_code(3150)
     ledger = LedgerService(db)
     result = []
     seen = set()
@@ -96,7 +101,7 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
             user_id=user_id, transaction_date=baseline, related_reference=reference,
             description=f"Card •• {card.last4} · opening balance offset · JE-{entry.id}",
             lines=[JournalLineInput(account_id=liability.id, debit=item.amount),
-                   JournalLineInput(account_id=equity.id, credit=item.amount)],
+                   JournalLineInput(account_id=equity_line.account_id, credit=item.amount)],
         )
         result.append({**row, "status": "posted", "journal_entry_id": entry.id})
     if not request.preview:
