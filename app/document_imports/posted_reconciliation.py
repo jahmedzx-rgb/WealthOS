@@ -29,6 +29,11 @@ _ENBD_SENDER = re.compile(r"^(?:emirates\s*nbd|emiratesnbdsa|enbd)\s*·", re.I)
 _ENBD_RECEIPT = re.compile(r"تأكيد\s+السداد|تم\s+استلام\s+(?:السداد|دفعة)|payment\s+(?:received|confirmation)", re.I)
 _NOTICE_RECEIPT_DATE = re.compile(r"(?:^|\n)\s*(?:في|date|on)\s*:\s*(\d{2}[-/]\d{2}[-/]\d{4})\b", re.I)
 _NONFINANCIAL = re.compile(r"رفض|مرفوض|فشل|declined|rejected|unsuccessful|reversal|عكس\s+السداد", re.I)
+_STATEMENT_MERCHANT = re.compile(r"^(.+?)\s*·\s*Statement card •• (?:2750|0972)\s*·\s*bank posting \d{4}-\d{2}-\d{2}$", re.I)
+_NOTICE_MERCHANT = re.compile(r"(?:^|[\r\n])\s*(?:لدى|at)\s*:\s*([^\r\n]+)", re.I)
+_PURCHASE_WORD = re.compile(r"شراء|purchase", re.I)
+_LOCATION_TOKENS = {"sau", "are", "usa", "gbr", "yanbu", "riyadh", "jeddah", "makkah", "madina",
+                    "dammam", "taif", "dubai", "yan", "bu", "riy", "adh", "jed", "dah", "abha", "mad", "ina"}
 
 
 def _memo(value: str) -> str:
@@ -51,6 +56,17 @@ def _receipt_day(body: str, default: date) -> date | None:
         return datetime.strptime(match[1].replace("/", "-"), "%d-%m-%Y").date()
     except ValueError:
         return None
+
+
+def _merchant_tokens(merchant: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[^\W_]+", normalize(merchant).casefold()))
+
+
+def _merchant_matches(notice: tuple[str, ...], statement: tuple[str, ...]) -> bool:
+    if sum(map(len, notice)) < 3 or statement[:len(notice)] != notice:
+        return False
+    return all(token in _LOCATION_TOKENS or (token.isdigit() and len(token) == 3)
+               for token in statement[len(notice):])
 
 
 def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchRequest) -> dict:
@@ -83,6 +99,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
     known_sadads = defaultdict(set)
     known_receipts = defaultdict(set)
+    known_purchases = defaultdict(list)
     enbd_journal_ids = set()
     memos = defaultdict(set)
     for entry_id, values in amounts.items():
@@ -97,6 +114,11 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         if len(memo) >= 42 and re.search(r"\bSAR\b|ريال", memo, re.I):
             for amount in values:
                 memos[day, amount, memo].add(entry.id)
+        if reference.startswith("credit-card-expense:") and (merchant := _STATEMENT_MERCHANT.match(entry.description)):
+            card = cards.get(int(reference.split(":")[-1])) if reference.split(":")[-1].isdigit() else None
+            if card and card.issuer_bank.casefold() == "enbd" and card.last4 in {"2750", "0972"}:
+                for amount in values:
+                    known_purchases[day, amount].append((entry.id, _merchant_tokens(merchant[1])))
         card_match = _CARD_PAYMENT.fullmatch(reference)
         receipt_match = _RECEIPT_DAY.search(entry.description)
         if not card_match or not receipt_match:
@@ -113,6 +135,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     pending_memos = Counter((_operation_day(op.transaction_date), op.amount, _memo(op.description))
                             for op in operations if op.currency == "SAR" and op.amount)
     matches = []
+    purchase_claims = defaultdict(list)
     for op in operations:
         if is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text):
             continue
@@ -141,6 +164,27 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
             matches.append((op, by_id[next(iter(matching_payment))], True))
         elif not matching_payment and pending_memos[memo_key] == 1 and len(memos[memo_key]) == 1:
             matches.append((op, by_id[next(iter(memos[memo_key]))], False))
+        elif (not matching_payment and _ENBD_SENDER.search(body) and _PURCHASE_WORD.search(body)
+              and not _NONFINANCIAL.search(body) and set(_CARD_SUFFIX.findall(body)) & {"2750", "0972"}
+              and (merchant := _NOTICE_MERCHANT.search(body))):
+            notice = _merchant_tokens(merchant[1])
+            purchase_ids = {entry_id for entry_id, posted_merchant in known_purchases[day, amount]
+                            if _merchant_matches(notice, posted_merchant)}
+            if len(purchase_ids) == 1:
+                purchase_claims[next(iter(purchase_ids))].append(op)
+
+    # Repeated same-day card purchases can have identical amounts. Only accept
+    # one unambiguous source notice for a single posted statement purchase.
+    used_entry_ids = {entry.id for _, entry, _ in matches}
+    if purchase_claims:
+        used_entry_ids.update(entry_id for entry_id, in db.query(ImportedOperation.matched_entity_id)
+                              .join(ImportBatch).filter(
+                                  ImportBatch.user_id == user_id, ImportedOperation.status == "CONFIRMED",
+                                  ImportedOperation.matched_entity_type == "journal_entry",
+                                  ImportedOperation.matched_entity_id.in_(purchase_claims)))
+    purchase_matches = [(ops[0], by_id[entry_id], False) for entry_id, ops in purchase_claims.items()
+                        if len(ops) == 1 and entry_id not in used_entry_ids]
+    matches.extend(purchase_matches)
 
     emirates_entries = {entry.id for _, entry, emirates in matches if emirates}
     if not request.preview:
@@ -170,4 +214,5 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     return {"pending": len(operations) if request.preview else pending.count(),
             "matched": len(matches), "linked": 0 if request.preview else len(matches),
             "emirates_sadad": sum(emirates for _, _, emirates in matches), "emirates_journals": len(emirates_entries),
-            "emirates_linked_journals": linked_emirates, "emirates_total_journals": len(enbd_journal_ids)}
+            "emirates_linked_journals": linked_emirates, "emirates_total_journals": len(enbd_journal_ids),
+            "emirates_purchases": len(purchase_matches)}
