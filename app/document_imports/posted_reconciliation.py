@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 import re
 
 from pydantic import BaseModel
@@ -11,6 +12,7 @@ from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import SAUDI, aware
 from app.document_imports.models import ImportBatch, ImportedOperation
 from app.mobile_bridge.parser import is_sensitive_authentication_message, normalize
+from app.mobile_bridge.senders import sender_group
 
 
 class PostedQueueMatchRequest(BaseModel):
@@ -21,9 +23,16 @@ class PostedQueueMatchRequest(BaseModel):
 
 _IMPORTED_REFERENCE = re.compile(r"(?:account-transfer|bank-income:\d+|deposit-income):imported:(\d+)$")
 _CARD_PAYMENT = re.compile(r"credit-card-sadad:(\d+):(\d+)$")
+_BANK_PAYMENT = re.compile(r"credit-card-payment:(\d+)$")
+_BANK_PAYMENT_MEMO = re.compile(r"^SADAD · (.+?) •• (\d{4}) to •• (\d{4}) · confirmed receipt (\d{4}-\d{2}-\d{2})$")
 _RECEIPT_DAY = re.compile(r"confirmed receipt (\d{4}-\d{2}-\d{2})$")
-_SADAD = re.compile(r"سداد\s+(?:فاتورة|فاتوره)|bill\s*payment|sadad", re.I)
-_BILLER_125 = re.compile(r"(?:مفوتر|biller)\s*[:\s-]*125\b|\bEmirates\s+NBD\s+Payments\b", re.I)
+_SADAD = re.compile(r"سداد[\s:]+(?:فاتورة|فاتوره)|bill\s*payment|sadad", re.I)
+_BILLER_125 = re.compile(
+    r"(?:مفوتر|biller)\s*[:\s-]*125\b|\bEmirates\s+NBD\s+Payments\b|مدفوعات\s+بنك\s+ال[اأإ]\s*مارات",
+    re.I,
+)
+_BANK_NOTICE_AMOUNT = re.compile(r"(?:مبلغ|amount)\s*:\s*SAR\s*([\d,]+(?:\.\d{1,2})?)\b", re.I)
+_BANK_NOTICE_SUFFIX = re.compile(r"(?:\bfrom|من)\s*:\s*[*x•]*(\d{4})(?!\d)", re.I)
 _CARD_SUFFIX = re.compile(r"(?:بطاقة|بطاقه|card)[^0-9\n]{0,32}(\d{4})(?!\d)", re.I)
 _ENBD_SENDER = re.compile(r"^(?:emirates\s*nbd|emiratesnbdsa|enbd)\s*·", re.I)
 _ENBD_RECEIPT = re.compile(r"تأكيد\s+السداد|تم\s+استلام\s+(?:السداد|دفعة)|payment\s+(?:received|confirmation)", re.I)
@@ -69,6 +78,11 @@ def _merchant_matches(notice: tuple[str, ...], statement: tuple[str, ...]) -> bo
                for token in statement[len(notice):])
 
 
+def _bank_sender(value: str) -> str:
+    key = sender_group(value)
+    return "jazirabank" if key == "ajb" else key
+
+
 def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchRequest) -> dict:
     if request.date_to < request.date_from:
         raise ValueError("Select a valid review period.")
@@ -98,6 +112,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         amounts[entry_id].update(value for value in (debit, credit) if value > 0)
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
     known_sadads = defaultdict(set)
+    known_bank_sadads = defaultdict(set)
     known_receipts = defaultdict(set)
     known_purchases = defaultdict(list)
     enbd_journal_ids = set()
@@ -121,15 +136,27 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                     known_purchases[day, amount].append((entry.id, _merchant_tokens(merchant[1])))
         card_match = _CARD_PAYMENT.fullmatch(reference)
         receipt_match = _RECEIPT_DAY.search(entry.description)
-        if not card_match or not receipt_match:
+        bank_match = _BANK_PAYMENT.fullmatch(reference)
+        bank_memo = _BANK_PAYMENT_MEMO.fullmatch(entry.description) if bank_match else None
+        if not receipt_match or not (card_match or bank_memo):
             continue
-        payer, recipient = (cards.get(int(part)) for part in card_match.groups())
-        if not payer or not recipient or recipient.issuer_bank.casefold() != "enbd" or recipient.last4 not in {"2750", "0972"}:
+        if card_match:
+            payer, recipient = (cards.get(int(part)) for part in card_match.groups())
+            if not payer:
+                continue
+        else:
+            recipient = cards.get(int(bank_match[1]))
+            if not recipient or recipient.last4 != bank_memo[3]:
+                continue
+        if not recipient or recipient.issuer_bank.casefold() != "enbd" or recipient.last4 not in {"2750", "0972"}:
             continue
         receipt_day = date.fromisoformat(receipt_match[1])
         enbd_journal_ids.add(entry.id)
         for amount in values:
-            known_sadads[payer.last4, day, amount].add(entry.id)
+            if card_match:
+                known_sadads[payer.last4, day, amount].add(entry.id)
+            else:
+                known_bank_sadads[_bank_sender(bank_memo[1]), day, amount].add((bank_memo[2], entry.id))
             known_receipts[receipt_day, amount].add(entry.id)
 
     pending_memos = Counter((_operation_day(op.transaction_date), op.amount, _memo(op.description))
@@ -157,6 +184,12 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
             if _SADAD.search(body) and _BILLER_125.search(body):
                 for last4 in set(_CARD_SUFFIX.findall(body)):
                     matching_payment.update(known_sadads[last4, day, amount])
+                sender, separator, notice = body.partition(" · ")
+                bank_amount = _BANK_NOTICE_AMOUNT.search(notice)
+                bank_suffix = _BANK_NOTICE_SUFFIX.search(notice)
+                if separator and not _CARD_SUFFIX.search(notice) and bank_amount and Decimal(bank_amount[1].replace(",", "")) == amount:
+                    matching_payment.update(entry_id for last4, entry_id in known_bank_sadads[_bank_sender(sender), day, amount]
+                                            if bank_suffix is None or bank_suffix[1] == last4)
             if (_ENBD_SENDER.search(body) and _ENBD_RECEIPT.search(body)
                     and set(_CARD_SUFFIX.findall(body)) & {"2750", "0972"}):
                 matching_payment.update(known_receipts[_receipt_day(body, day), amount])

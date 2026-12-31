@@ -80,3 +80,25 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         assert all(row.status == "PENDING" for row in (wrong_biller, other_owner, pending, auth, unrelated_shop))
         assert db.query(JournalEntry).count() == 3
         assert reconcile_posted_queue(db, 1, apply)["linked"] == 0
+
+        bank_payment = JournalEntry(user_id=1, transaction_date=stamp, related_reference="credit-card-payment:2",
+                                    description="SADAD · D360 •• 6042 to •• 2750 · confirmed receipt 2026-01-12")
+        jazira_payment = JournalEntry(user_id=1, transaction_date=stamp, related_reference="credit-card-payment:2",
+                                      description="SADAD · ajb •• 7001 to •• 2750 · confirmed receipt 2026-01-13")
+        db.add_all([bank_payment, jazira_payment])
+        db.flush()
+        db.add_all([JournalLine(journal_entry_id=bank_payment.id, account_id=liability.id, debit=2000, credit=0),
+                    JournalLine(journal_entry_id=jazira_payment.id, account_id=liability.id, debit=2000, credit=0)])
+        bank_notice = draft(21, batch.id, "D360 Bank · سداد:فاتورة مبلغ: SAR 2,000.00 جهة: مدفوعات بنك الإمارات دبي الوطني")
+        jazira_notice = draft(22, batch.id, "Jazira Bank · سداد فاتورة من: 7001 مبلغ: SAR 2000.00 مفوتر: 125")
+        wrong_account = draft(23, batch.id, "Jazira Bank · سداد فاتورة من: 7100 مبلغ: SAR 2000.00 مفوتر: 125")
+        wrong_amount = draft(24, batch.id, "D360 Bank · سداد:فاتورة مبلغ: SAR 200 جهة: مدفوعات بنك الإمارات دبي الوطني")
+        later_receipt = draft(25, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR\nفي: 12-01-2026", "2026-01-13")
+        db.commit()
+        bank_result = reconcile_posted_queue(db, 1, apply)
+        assert bank_result["linked"] == 3
+        assert bank_result["emirates_linked_journals"] == 3
+        assert bank_notice.matched_entity_id == later_receipt.matched_entity_id == bank_payment.id
+        assert jazira_notice.matched_entity_id == jazira_payment.id
+        assert wrong_account.status == wrong_amount.status == "PENDING"
+        assert db.query(JournalEntry).count() == 5
