@@ -63,9 +63,6 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                        ImportedOperation.transaction_date < request.date_to.isoformat() + "\uffff"))
     operations = (pending.order_by(ImportedOperation.id) if request.preview else
                   pending.order_by(ImportedOperation.id).with_for_update(of=ImportedOperation)).all()
-    if not operations:
-        return {"pending": 0, "matched": 0, "linked": 0, "emirates_sadad": 0, "emirates_journals": 0}
-
     # Source-linked entries carry an exact operation ID. Date and amount are used
     # only with independent evidence for entries posted from bank statements.
     journals = (db.query(JournalEntry).filter(JournalEntry.user_id == user_id,
@@ -86,6 +83,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
     known_sadads = defaultdict(set)
     known_receipts = defaultdict(set)
+    enbd_journal_ids = set()
     memos = defaultdict(set)
     for entry_id, values in amounts.items():
         entry = by_id.get(entry_id)
@@ -107,6 +105,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         if not payer or not recipient or recipient.issuer_bank.casefold() != "enbd" or recipient.last4 not in {"2750", "0972"}:
             continue
         receipt_day = date.fromisoformat(receipt_match[1])
+        enbd_journal_ids.add(entry.id)
         for amount in values:
             known_sadads[payer.last4, day, amount].add(entry.id)
             known_receipts[receipt_day, amount].add(entry.id)
@@ -163,6 +162,12 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                 db.query(ImportBatch).filter(ImportBatch.user_id == user_id, ImportBatch.id.in_(completed)).update(
                     {ImportBatch.status: "COMPLETED"}, synchronize_session=False)
         db.commit()
+    linked_emirates = (db.query(ImportedOperation.matched_entity_id).join(ImportBatch)
+                       .filter(ImportBatch.user_id == user_id, ImportedOperation.status == "CONFIRMED",
+                               ImportedOperation.matched_entity_type == "journal_entry",
+                               ImportedOperation.matched_entity_id.in_(enbd_journal_ids))
+                       .distinct().count()) if enbd_journal_ids else 0
     return {"pending": len(operations) if request.preview else pending.count(),
             "matched": len(matches), "linked": 0 if request.preview else len(matches),
-            "emirates_sadad": sum(emirates for _, _, emirates in matches), "emirates_journals": len(emirates_entries)}
+            "emirates_sadad": sum(emirates for _, _, emirates in matches), "emirates_journals": len(emirates_entries),
+            "emirates_linked_journals": linked_emirates, "emirates_total_journals": len(enbd_journal_ids)}

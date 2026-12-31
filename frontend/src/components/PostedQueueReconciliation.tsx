@@ -40,6 +40,9 @@ export default function PostedQueueReconciliation({ onLinked }: { onLinked: () =
     {result && <p role="status">{ar
       ? `المعلّق في الفترة ${result.pending}، التطابقات ${result.matched}، المربوط بالدفتر ${result.linked}، مسودات سداد الإمارات ${result.emirates_sadad} مقابل ${result.emirates_journals} قيد.`
       : `Pending in period ${result.pending}; matches ${result.matched}; linked ${result.linked}; Emirates SADAD drafts ${result.emirates_sadad} across ${result.emirates_journals} journals.`}</p>}
+    {result && <p>{ar
+      ? `قيود سداد الإمارات المرتبطة بالكيو ${result.emirates_linked_journals} من ${result.emirates_total_journals}.`
+      : `Emirates SADAD journals linked to the queue: ${result.emirates_linked_journals} of ${result.emirates_total_journals}.`}</p>}
     {result && result.matched > 0 && result.linked === 0 && <button type="button" onClick={() => void reconcile(false)} disabled={!valid || busy}>
       {ar ? 'ربط المسودات بالقيد المرحّل' : 'Link matched drafts to journals'}
     </button>}

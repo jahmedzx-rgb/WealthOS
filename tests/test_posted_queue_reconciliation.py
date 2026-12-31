@@ -58,10 +58,12 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         request = PostedQueueMatchRequest(date_from=date(2026, 1, 1), date_to=date(2026, 11, 30))
         assert reconcile_posted_queue(db, 1, request) == {
             "pending": 7, "matched": 4, "linked": 0, "emirates_sadad": 3, "emirates_journals": 1,
+            "emirates_linked_journals": 0, "emirates_total_journals": 1,
         }
         apply = request.model_copy(update={"preview": False})
         assert reconcile_posted_queue(db, 1, apply) == {
             "pending": 3, "matched": 4, "linked": 4, "emirates_sadad": 3, "emirates_journals": 1,
+            "emirates_linked_journals": 1, "emirates_total_journals": 1,
         }
         assert source.matched_entity_id == receipt.matched_entity_id == service_name.matched_entity_id == sadad.id
         assert linked_source.matched_entity_id == imported.id
