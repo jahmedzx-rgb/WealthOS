@@ -47,6 +47,7 @@ class BuyStockService:
         trade_date: datetime,
         *,
         auto_commit: bool = True,
+        expired_short_option: bool = False,
     ):
         security = self.security_repository.get(
             security_id,
@@ -75,13 +76,23 @@ class BuyStockService:
             if security.security_type == "OPTION"
             else None
         )
+        if expired_short_option and (
+            position_before_trade["quantity"] >= 0 or security.security_type != "OPTION"
+            or price != 0 or commission != 0 or quantity <= 0
+        ):
+            raise ValueError("An expiration requires an open short option and zero settlement cost.")
+        recorded_effect = position_effect.value if position_effect else None
+        action = option_position_effect_label(position_effect) if position_effect else "Buy"
+        if expired_short_option:
+            recorded_effect = "EXPIRED"
+            action = "Option expired"
 
         trade = self.trade_repository.create_trade(
             portfolio_id=portfolio_id,
             broker_id=broker_id,
             security_id=security_id,
             side=TradeType.BUY,
-            position_effect=position_effect.value if position_effect else None,
+            position_effect=recorded_effect,
             quantity=quantity,
             price=price,
             commission=commission,
@@ -105,7 +116,7 @@ class BuyStockService:
                 reserved_after_trade = max(Decimal("0"), reserved_after_trade - released_collateral)
         available_cash = portfolio.cash_balance - reserved_after_trade
 
-        if has_insufficient_balance(available_cash, total_cost):
+        if not expired_short_option and has_insufficient_balance(available_cash, total_cost):
             raise ValueError(
                 f"Insufficient portfolio cash. Available after option collateral: {available_cash:.2f}; "
                 f"required: {total_cost:.2f}. Fund the portfolio before buying."
@@ -150,7 +161,7 @@ class BuyStockService:
             lines = [
                 JournalLineInput(account_id=investment_account.id, debit=opening_premium, credit=Decimal("0.00")),
                 *([JournalLineInput(account_id=fee_account.id, debit=commission, credit=Decimal("0.00"))] if commission else []),
-                JournalLineInput(account_id=cash_account.id, debit=Decimal("0.00"), credit=total_cost),
+                *([JournalLineInput(account_id=cash_account.id, credit=total_cost)] if total_cost else []),
             ]
             if realized_gain_loss > 0:
                 lines.append(JournalLineInput(account_id=gain_account.id, debit=Decimal("0.00"), credit=realized_gain_loss))
@@ -164,7 +175,7 @@ class BuyStockService:
             ]
         entry = self.ledger.post(
             user_id=self.user_id,
-            description=f"{option_position_effect_label(position_effect) if position_effect else 'Buy'} · {display_name} · {format(quantity.normalize(), 'f')} Units",
+            description=f"{action} · {display_name} · {format(quantity.normalize(), 'f')} Units",
             transaction_date=trade_date,
             lines=lines,
             related_reference=f"portfolio:{portfolio_id}:security:{security_id}",

@@ -59,6 +59,7 @@ async def lifespan(_app: FastAPI):
     from app.core.data_repairs import (
         backfill_snb_capital_november_sale_sms,
         match_snb_capital_november_statement,
+        post_abyan_zeta_sale_and_expiration,
         post_confirmed_abyan_us_november_calls,
         post_snb_capital_november_statement,
         prefer_phone_synced_snb_capital_sale_sms,
@@ -78,6 +79,12 @@ async def lifespan(_app: FastAPI):
             prefer_phone_synced_snb_capital_sale_sms(db)
             post_snb_capital_november_statement(db)
             post_confirmed_abyan_us_november_calls(db)
+            try:
+                if post_abyan_zeta_sale_and_expiration(db):
+                    logging.getLogger("uvicorn.error").info("ZETA option sale and expiration reconciled")
+            except Exception:
+                db.rollback()
+                logging.getLogger("uvicorn.error").exception("ZETA option reconciliation rolled back")
             reconcile_statement_verified_wadaie_queue(db)
             try:
                 result = reconcile_aramco_employee_statements(db)

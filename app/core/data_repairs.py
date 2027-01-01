@@ -15,6 +15,7 @@ from app.investing.models.broker import Broker
 from app.investing.models.investment_platform import InvestmentPlatform
 from app.investing.models.portfolio import Portfolio
 from app.investing.models.security import Security
+from app.investing.models.trade import Trade
 from app.investing.application.buy_stock_service import BuyStockService
 from app.investing.application.sell_stock_service import SellStockService
 from app.investing.services.saudi_security_catalog import SAUDI_SECURITY_CATALOG
@@ -800,3 +801,60 @@ def post_confirmed_abyan_us_november_calls(db: Session) -> bool:
         changed = True
 
     return changed
+
+
+def post_abyan_zeta_sale_and_expiration(db: Session) -> bool:
+    """Apply the reviewed November sale and zero-value expiration together."""
+    symbol = "ZETA261113C00036500"
+    operation = (
+        db.query(ImportedOperation).filter_by(id=1925)
+        .with_for_update(of=ImportedOperation).one_or_none()
+    )
+    if operation is None or operation.status != "PENDING" or operation.posting_reference:
+        return False
+    if (
+        operation.currency != "USD"
+        or Decimal(operation.amount or 0) not in {Decimal("0.60"), Decimal("60")}
+        or operation.transaction_date != "2026-11-09T14:33+00:00"
+        or f"Abyan Trade | BROKER | Your sell order for {symbol} is now 'Filled' at a price of 0.6000 USD with quantity 1."
+        not in (operation.source_text or "")
+    ):
+        return False
+
+    user_id = operation.batch.user_id
+    portfolio = (
+        db.query(Portfolio).join(Entity, Entity.id == Portfolio.entity_id)
+        .join(Broker, Broker.id == Portfolio.broker_id)
+        .filter(Entity.user_id == user_id, Portfolio.name == "Abyan US Portfolio", Broker.name == "Abyan Trading")
+        .with_for_update(of=Portfolio).one_or_none()
+    )
+    if portfolio is None or portfolio.base_currency.code != "USD":
+        return False
+    security = db.query(Security).filter_by(symbol=symbol).one_or_none()
+    if security is None:
+        security = Security(symbol=symbol, name="ZETA 2026-11-13 36.5 Call", security_type="OPTION", currency_code="USD")
+        db.add(security)
+        db.flush()
+    elif security.security_type != "OPTION" or security.currency_code != "USD" or db.query(Trade.id).filter_by(
+        portfolio_id=portfolio.id, security_id=security.id
+    ).first():
+        return False
+
+    result = SellStockService(db, user_id).sell(
+        portfolio.id, portfolio.broker_id, security.id, Decimal("1"), Decimal("0.60"), Decimal("2.46"),
+        datetime.fromisoformat(operation.transaction_date), auto_commit=False,
+    )
+    expiry = BuyStockService(db, user_id).buy(
+        portfolio.id, portfolio.broker_id, security.id, Decimal("1"), Decimal("0"), Decimal("0"),
+        datetime(2026, 11, 13, 21, tzinfo=UTC), auto_commit=False, expired_short_option=True,
+    )
+    result["journal_entry"].related_reference = f"imported-operation:{operation.id}"
+    expiry["journal_entry"].related_reference = f"option-expiration:{operation.id}"
+    operation.amount = Decimal("60.00")
+    operation.status = "CONFIRMED"
+    operation.matched_entity_type = "trade"
+    operation.matched_entity_id = result["trade"].id
+    operation.posting_reference = f"trade:{result['trade'].id}"
+    operation.posted_at = datetime.now(UTC)
+    db.commit()
+    return True
