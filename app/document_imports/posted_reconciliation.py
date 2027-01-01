@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.accounting.models import JournalEntry, JournalLine
+from app.accounting.models import BankAccount, JournalEntry, JournalLine
 from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.services.card_statement_service import SAUDI, aware
 from app.document_imports.models import ImportBatch, ImportedOperation
@@ -113,7 +113,7 @@ def _confirm_links(db, user_id, matches):
     db.commit()
 
 
-def _verified_card_links(links, operations, entries, amounts, cards):
+def _verified_card_links(links, operations, entries, amounts, cards, banks):
     pending = {op.id: op for op in operations}
     if len({link.operation_id for link in links}) != len(links):
         raise ValueError("A draft was selected more than once.")
@@ -125,14 +125,19 @@ def _verified_card_links(links, operations, entries, amounts, cards):
         body = normalize(op.description)
         sender, separator, _ = body.partition(" · ")
         sab_sender = bool(separator and _bank_sender(sender) == "sab")
+        snb_sender = bool(separator and _bank_sender(sender) == "snb")
         sab_bank_notice = re.search(r"تسديد.*?\bمن\s*:\s*\*+(\d{3,4})(?!\d)", body, re.S) if sab_sender else None
         bank_memo = _BANK_PAYMENT_MEMO.fullmatch(entry.description) if sab_bank_notice else None
         sab_bank_receipt = bool(bank_memo and bank_memo[2].endswith(sab_bank_notice[1]))
-        receipt = bool(_ENBD_RECEIPT.search(body) or sab_bank_receipt)
+        snb_receipt = snb_sender and bool(re.search(r"سداد\s+بطاقة\s+ائتمانية", body))
+        receipt = bool(_ENBD_RECEIPT.search(body) or sab_bank_receipt or snb_receipt)
         card_match = _CARD_PAYMENT.fullmatch(entry.related_reference)
         reference = re.fullmatch(r"credit-card-(expense|payment):(\d+)", entry.related_reference)
+        cash_advance = re.fullmatch(r"credit-card-cash-advance:(\d+):bank:(\d+)", entry.related_reference)
         funded = card_match and not receipt
         card_id = int(card_match[1 if funded else 2]) if card_match else int(reference[2]) if reference else None
+        if cash_advance:
+            card_id = int(cash_advance[1])
         card = cards.get(card_id)
         entry_day = aware(entry.transaction_date).astimezone(SAUDI).date()
         journal_receipt = _RECEIPT_DAY.search(entry.description) if receipt else None
@@ -150,7 +155,15 @@ def _verified_card_links(links, operations, entries, amounts, cards):
         sab_suffixes = {"3993", "1983"} if receipt else {"3993"}
         sab_notice = (card and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
                       and sab_sender and suffixes & sab_suffixes)
-        if (not (enbd_notice or sab_notice)
+        snb_notice = False
+        if snb_sender and card and card.issuer_bank.casefold() == "snb" and card.last4 in suffixes:
+            suffix = re.search(r"حساب\s*\*+\s*(\d{4})(?!\d)", body)
+            if cash_advance and suffix and re.search(r"سحب\s+من\s+بطاقة\s+ائتمانية", body):
+                bank = banks.get(int(cash_advance[2]))
+                snb_notice = valid_direction = bool(bank and bank.account_identifier.endswith(suffix[1]))
+            elif snb_receipt and reference and reference[1] == "payment" and suffix:
+                snb_notice = bool(re.search(rf"from\s+{suffix[1]}\s+to\s+{card.last4}\b", entry.description, re.I))
+        if (not (enbd_notice or sab_notice or snb_notice)
                 or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
                 or is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text)
                 or _NONFINANCIAL.search(body)):
@@ -188,7 +201,8 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         amounts[entry_id].update(value for value in (debit, credit) if value > 0)
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
     if request.verified_links:
-        matches = _verified_card_links(request.verified_links, operations, by_id, amounts, cards)
+        banks = {bank.id: bank for bank in db.query(BankAccount).filter_by(user_id=user_id, currency_code="SAR")}
+        matches = _verified_card_links(request.verified_links, operations, by_id, amounts, cards, banks)
         if not request.preview:
             _confirm_links(db, user_id, matches)
         return {"pending": len(operations) if request.preview else pending.count(),
