@@ -123,7 +123,12 @@ def _verified_card_links(links, operations, entries, amounts, cards):
         if op is None or entry is None or op.currency != "SAR" or op.amount not in amounts[entry.id]:
             raise ValueError(f"Draft {link.operation_id} and journal {link.journal_id} do not have the same amount or are no longer available.")
         body = normalize(op.description)
-        receipt = bool(_ENBD_RECEIPT.search(body))
+        sender, separator, _ = body.partition(" · ")
+        sab_sender = bool(separator and _bank_sender(sender) == "sab")
+        sab_bank_notice = re.search(r"تسديد.*?\bمن\s*:\s*\*+(\d{3,4})(?!\d)", body, re.S) if sab_sender else None
+        bank_memo = _BANK_PAYMENT_MEMO.fullmatch(entry.description) if sab_bank_notice else None
+        sab_bank_receipt = bool(bank_memo and bank_memo[2].endswith(sab_bank_notice[1]))
+        receipt = bool(_ENBD_RECEIPT.search(body) or sab_bank_receipt)
         card_match = _CARD_PAYMENT.fullmatch(entry.related_reference)
         reference = re.fullmatch(r"credit-card-(expense|payment):(\d+)", entry.related_reference)
         funded = card_match and not receipt
@@ -138,14 +143,13 @@ def _verified_card_links(links, operations, entries, amounts, cards):
             notice_day = _receipt_day(body, notice_day)
         valid_direction = bool(card_match or (reference and (reference[1] == "payment") == receipt))
         suffixes = set(_CARD_SUFFIX.findall(body))
-        sender, separator, _ = body.partition(" · ")
         enbd_notice = (card and card.issuer_bank.casefold() == "enbd" and card.last4 in {"2750", "0972"}
                        and _ENBD_SENDER.search(body) and suffixes & {"2750", "0972"})
         if receipt:
             suffixes.update(re.findall(r"\(\*{2,}(\d{4})\)", body))
         sab_suffixes = {"3993", "1983"} if receipt else {"3993"}
         sab_notice = (card and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
-                      and separator and _bank_sender(sender) == "sab" and suffixes & sab_suffixes)
+                      and sab_sender and suffixes & sab_suffixes)
         if (not (enbd_notice or sab_notice)
                 or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
                 or is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text)
