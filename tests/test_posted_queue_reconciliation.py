@@ -38,7 +38,7 @@ def test_queue_links_only_verified_owner_operations_without_posting():
 
         source_text = "SNB · سداد فاتورة بطاقة ائتمانية **1170 مبلغ 2000 SAR مفوتر 125"
         source = draft(11, batch.id, source_text)
-        receipt = draft(12, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR\nفي: 11-01-2026", "2026-01-12")
+        receipt = draft(12, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR في: 11-01-2026", "2026-01-12")
         wrong_biller = draft(13, batch.id, source_text.replace("125", "126"))
         linked_source = draft(14, batch.id, "Matching import reference")
         other_owner = draft(15, other_batch.id, source_text)
