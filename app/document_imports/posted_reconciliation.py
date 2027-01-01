@@ -47,8 +47,11 @@ _ENBD_SENDER = re.compile(r"^(?:emirates\s*nbd|emiratesnbdsa|enbd)\s*·", re.I)
 _ENBD_RECEIPT = re.compile(r"تأكيد\s+السداد|تم\s+استلام\s+(?:السداد|دفعة)|payment\s+(?:received|confirmation)", re.I)
 _NOTICE_RECEIPT_DATE = re.compile(r"(?:^|\s)(?:في|date|on)\s*:\s*(\d{2}[-/]\d{2}[-/]\d{4})\b", re.I)
 _NONFINANCIAL = re.compile(r"رفض|مرفوض|فشل|declined|rejected|unsuccessful|reversal|عكس\s+السداد", re.I)
-_STATEMENT_MERCHANT = re.compile(r"^(.+?)\s*·\s*Statement card •• (?:2750|0972)\s*·\s*bank posting \d{4}-\d{2}-\d{2}$", re.I)
+_STATEMENT_MERCHANT = re.compile(r"^(.+?)\s*·\s*Statement card •• (\d{4})\s*·\s*bank posting \d{4}-\d{2}-\d{2}$", re.I)
 _NOTICE_MERCHANT = re.compile(r"(?:^|[\r\n])\s*(?:لدى|at)\s*:\s*([^\r\n]+)", re.I)
+_SNB_PURCHASE_MERCHANT = re.compile(r"(?:^|[\r\n])[ \t]*من[ \t]+([^\r\n]+)")
+_SNB_STATEMENT_PURCHASE_PREFIX = re.compile(r"^(?:(?:MADA|Apple)\s+)?(?:LOC\s+PURCH|LOCAL\s+E-COMM)\s+", re.I)
+_SNB_PURCHASE_CARD = re.compile(r"(?:(?:بطاقة\s+)?[اإأ]ئتمانية)\s*\*{2,}\s*(\d{4})(?!\d)")
 _PURCHASE_WORD = re.compile(r"شراء|purchase", re.I)
 _LOCATION_TOKENS = {"sau", "are", "usa", "gbr", "yanbu", "riyadh", "jeddah", "makkah", "madina",
                     "dammam", "taif", "dubai", "yan", "bu", "riy", "adh", "jed", "dah", "abha", "mad", "ina"}
@@ -221,6 +224,8 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     known_bank_sadads = defaultdict(set)
     known_receipts = defaultdict(set)
     known_purchases = defaultdict(list)
+    known_snb_purchases = defaultdict(list)
+    snb_purchase_ids = set()
     enbd_journal_ids = set()
     memos = defaultdict(set)
     for entry_id, values in amounts.items():
@@ -237,9 +242,15 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                 memos[day, amount, memo].add(entry.id)
         if reference.startswith("credit-card-expense:") and (merchant := _STATEMENT_MERCHANT.match(entry.description)):
             card = cards.get(int(reference.split(":")[-1])) if reference.split(":")[-1].isdigit() else None
-            if card and card.issuer_bank.casefold() == "enbd" and card.last4 in {"2750", "0972"}:
-                for amount in values:
-                    known_purchases[day, amount].append((entry.id, _merchant_tokens(merchant[1])))
+            if card and card.last4 == merchant[2]:
+                if card.issuer_bank.casefold() == "enbd" and card.last4 in {"2750", "0972"}:
+                    for amount in values:
+                        known_purchases[day, amount].append((entry.id, _merchant_tokens(merchant[1])))
+                elif card.issuer_bank.casefold() == "snb" and (prefix := _SNB_STATEMENT_PURCHASE_PREFIX.match(merchant[1])):
+                    snb_purchase_ids.add(entry.id)
+                    trader = "".join(_merchant_tokens(merchant[1][prefix.end():]))
+                    for amount in values:
+                        known_snb_purchases[card.last4, day, amount].append((entry.id, trader))
         card_match = _CARD_PAYMENT.fullmatch(reference)
         receipt_match = _RECEIPT_DAY.search(entry.description)
         bank_match = _BANK_PAYMENT.fullmatch(reference)
@@ -324,6 +335,17 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
                             if _merchant_matches(notice, posted_merchant)}
             if len(purchase_ids) == 1:
                 purchase_claims[next(iter(purchase_ids))].append(op)
+        elif not matching_payment and op.operation_type == "Expense" and not _NONFINANCIAL.search(body):
+            sender, separator, notice = body.partition(" · ")
+            if (separator and _bank_sender(sender) == "snb" and notice.startswith("شراء")
+                    and (card_suffix := _SNB_PURCHASE_CARD.search(notice))
+                    and (merchant := _SNB_PURCHASE_MERCHANT.search(notice))):
+                trader = "".join(_merchant_tokens(merchant[1]))
+                if len(trader) >= 4:
+                    purchase_ids = {entry_id for entry_id, posted_trader in known_snb_purchases[card_suffix[1], day, amount]
+                                    if posted_trader.startswith(trader)}
+                    if len(purchase_ids) == 1:
+                        purchase_claims[next(iter(purchase_ids))].append(op)
 
     # Repeated same-day card purchases can have identical amounts. Only accept
     # one unambiguous source notice for a single posted statement purchase.
@@ -350,4 +372,4 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
             "matched": len(matches), "linked": 0 if request.preview else len(matches),
             "emirates_sadad": sum(emirates for _, _, emirates in matches), "emirates_journals": len(emirates_entries),
             "emirates_linked_journals": linked_emirates, "emirates_total_journals": len(enbd_journal_ids),
-            "emirates_purchases": len(purchase_matches)}
+            "emirates_purchases": sum(entry.id not in snb_purchase_ids for _, entry, _ in purchase_matches)}

@@ -139,3 +139,23 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         assert verified.matched_entity_id == statement_purchase.id
         assert foreign.status == "PENDING"
         assert db.query(JournalEntry).count() == 6
+
+        snb_purchase = JournalEntry(user_id=1, transaction_date=stamp, related_reference="credit-card-expense:1",
+                                    description="MADA LOC PURCH Daily Food Co-305 · Statement card •• 1170 · bank posting 2026-01-12")
+        db.add(snb_purchase)
+        db.flush()
+        db.add(JournalLine(journal_entry_id=snb_purchase.id, account_id=liability.id, debit=0, credit=16))
+        notice = "SNB-AlAhli · شراء-POS\nبـ16.00 SAR\nمن Daily Foo\nإئتمانية **1170 (Mada Pay)"
+        exact = draft(32, batch.id, notice)
+        other_merchant = draft(33, batch.id, notice.replace("Daily Foo", "Daily Pharmacy"))
+        other_card = draft(34, batch.id, notice.replace("1170", "5782"))
+        refused = draft(35, batch.id, notice + "\nمرفوضة")
+        for operation in (exact, other_merchant, other_card, refused):
+            operation.operation_type = "Expense"
+            operation.amount = Decimal("16")
+        db.commit()
+        assert reconcile_posted_queue(db, 1, request)["matched"] == 1
+        assert reconcile_posted_queue(db, 1, apply)["linked"] == 1
+        assert exact.matched_entity_id == snb_purchase.id
+        assert all(row.status == "PENDING" for row in (other_merchant, other_card, refused))
+        assert db.query(JournalEntry).count() == 7
