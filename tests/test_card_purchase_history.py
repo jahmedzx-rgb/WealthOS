@@ -23,9 +23,10 @@ from app.accounting.services.historical_card_payments import HistoricalCardPayme
 from app.accounting.services.ledger_service import LedgerService
 from app.core.models.user import User
 from app.database.base import Base
+from fastapi import HTTPException
 
 
-def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchanged():
+def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchanged(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as db:
@@ -155,3 +156,19 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
             service.execute(distinct)
         assert card.current_balance == Decimal("750")
         assert second_source.current_balance == Decimal("200")
+
+        monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+        from app.api.v1.accounting import CreditCardCashAdvanceRequest, record_credit_card_cash_advance
+
+        historical_deposit = CreditCardCashAdvanceRequest(
+            credit_card_id=card.id, bank_account_id=bank.id, amount=Decimal("75"),
+            transaction_date=datetime(2026, 8, 9, 10, tzinfo=SAUDI),
+            card_included_in_statement_on=date(2026, 9, 5), description="Statement credit balance returned to bank",
+        )
+        deposit = record_credit_card_cash_advance(historical_deposit, db, db.get(User, 1))
+        assert deposit["bank_balance"] == Decimal("140")
+        assert deposit["credit_card_balance"] == Decimal("750")
+        with pytest.raises(HTTPException) as duplicate_deposit:
+            record_credit_card_cash_advance(historical_deposit, db, db.get(User, 1))
+        assert duplicate_deposit.value.status_code == 409
+        assert bank.current_balance == Decimal("140")

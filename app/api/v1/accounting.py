@@ -151,6 +151,7 @@ class CreditCardCashAdvanceRequest(BaseModel):
     bank_account_id: int = Field(..., gt=0)
     amount: Decimal = Field(..., gt=0)
     transaction_date: datetime
+    card_included_in_statement_on: date | None = None
     description: str = Field(..., min_length=1, max_length=500)
 
 
@@ -171,17 +172,43 @@ def record_credit_card_cash_advance(request: CreditCardCashAdvanceRequest, db: S
         raise HTTPException(status_code=404, detail="Destination bank account not found.")
     if card.currency_code != bank.currency_code:
         raise HTTPException(status_code=422, detail="The card and bank account currencies must match.")
-    try:
-        validate_card_date(card, request.transaction_date)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if exceeds_credit_limit(card.current_balance, request.amount, card.credit_limit):
-        raise HTTPException(status_code=422, detail="The cash advance exceeds the available credit limit.")
+    statement_day = request.card_included_in_statement_on
+    payment_day = aware(request.transaction_date).astimezone(SAUDI).date()
+    reference = f"credit-card-cash-advance:{card.id}:bank:{bank.id}"
+    equity = None
+    if statement_day:
+        checkpoint = datetime.combine(statement_day, time(23, 59, 59), SAUDI)
+        if payment_day > statement_day or checkpoint > datetime.now(UTC):
+            raise HTTPException(status_code=422, detail="Use an issued card statement dated on or after the transfer.")
+        closed = db.query(MonthClose.id).filter(MonthClose.user_id == user.id, MonthClose.status == "CLOSED",
+                                               MonthClose.period_start <= statement_day, MonthClose.period_end >= payment_day).first()
+        if closed:
+            raise HTTPException(status_code=409, detail="A closed accounting period overlaps this transfer.")
+        equity = db.query(Account).filter(Account.code == 3150).one_or_none()
+        if equity is None:
+            raise HTTPException(status_code=422, detail="Opening Balance Equity is not configured.")
+    else:
+        try:
+            validate_card_date(card, request.transaction_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if exceeds_credit_limit(card.current_balance, request.amount, card.credit_limit):
+            raise HTTPException(status_code=422, detail="The cash advance exceeds the available credit limit.")
     bank_ledger = db.query(Account).filter(Account.code == 1120).one_or_none()
     card_ledger = db.query(Account).filter(Account.code == 2110).one_or_none()
     if bank_ledger is None or card_ledger is None:
         raise HTTPException(status_code=422, detail="Bank or credit card ledger account is not configured.")
-    entry = JournalEntry(user_id=user.id, description=request.description.strip(), transaction_date=request.transaction_date, related_reference=f"credit-card-cash-advance:{card.id}:bank:{bank.id}")
+    if statement_day:
+        first = datetime.combine(payment_day - timedelta(days=1), time.min, SAUDI)
+        last = datetime.combine(payment_day + timedelta(days=2), time.min, SAUDI)
+        duplicate = db.query(JournalEntry.id).join(JournalLine).filter(
+            JournalEntry.user_id == user.id, JournalEntry.related_reference == reference,
+            JournalEntry.transaction_date >= first, JournalEntry.transaction_date < last,
+            JournalLine.account_id == card_ledger.id, JournalLine.credit == request.amount,
+        ).first()
+        if duplicate:
+            raise HTTPException(status_code=409, detail="A matching card-to-bank transfer is already in the ledger.")
+    entry = JournalEntry(user_id=user.id, description=request.description.strip(), transaction_date=request.transaction_date, related_reference=reference)
     db.add(entry)
     db.flush()
     db.add_all([
@@ -189,7 +216,18 @@ def record_credit_card_cash_advance(request: CreditCardCashAdvanceRequest, db: S
         JournalLine(journal_entry_id=entry.id, account_id=card_ledger.id, debit=0, credit=request.amount),
     ])
     bank.current_balance += request.amount
-    card.current_balance += request.amount
+    if equity:
+        offset = JournalEntry(user_id=user.id, transaction_date=checkpoint,
+                              related_reference=f"opening-credit-card:{card.id}:statement-history-entry:{entry.id}",
+                              description=f"Statement reconciliation · •• {card.last4} · JE-{entry.id}")
+        db.add(offset)
+        db.flush()
+        db.add_all([
+            JournalLine(journal_entry_id=offset.id, account_id=card_ledger.id, debit=request.amount, credit=0),
+            JournalLine(journal_entry_id=offset.id, account_id=equity.id, debit=0, credit=request.amount),
+        ])
+    else:
+        card.current_balance += request.amount
     db.commit()
     db.refresh(entry)
     return {"id": entry.id, "related_reference": entry.related_reference, "bank_balance": bank.current_balance, "credit_card_balance": card.current_balance}
