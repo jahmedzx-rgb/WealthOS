@@ -144,7 +144,7 @@ def _verified_card_links(links, operations, entries, amounts, cards):
         if receipt:
             suffixes.update(re.findall(r"\(\*{2,}(\d{4})\)", body))
         sab_suffixes = {"3993", "1983"} if receipt else {"3993"}
-        sab_notice = (card and card_match and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
+        sab_notice = (card and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
                       and separator and _bank_sender(sender) == "sab" and suffixes & sab_suffixes)
         if (not (enbd_notice or sab_notice)
                 or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
