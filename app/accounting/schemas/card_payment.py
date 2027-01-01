@@ -28,6 +28,7 @@ class CardPaymentRequest(BaseModel):
     record_in_history: bool = False
     source_included_in_statement_on: date | None = None
     target_included_in_statement_on: date | None = None
+    separate_payment_journal_id: int | None = Field(default=None, gt=0)
 
     description: str = Field(
         default="Credit Card Payment",
@@ -40,6 +41,8 @@ class CardPaymentRequest(BaseModel):
             raise ValueError("Select exactly one payment source.")
         if self.payment_credit_card_id == self.credit_card_id:
             raise ValueError("A credit card cannot pay itself.")
+        if self.separate_payment_journal_id and not (self.record_in_history and self.source_included_in_statement_on and self.target_included_in_statement_on):
+            raise ValueError("A separate same-amount payment requires both issued statement dates.")
         if self.record_in_history or self.source_included_in_statement_on or self.target_included_in_statement_on:
             if self.payment_credit_card_id is None:
                 raise ValueError("Statement reconciliation requires two credit cards.")

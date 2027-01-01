@@ -124,7 +124,7 @@ export const correctCardCashPairBank = (id:number,request:{previous_bank_account
 export const updateJournalEntryExpenseAccount = (id:number,expenseAccountCode:number) => apiPatch<{id:number;line_id:number;expense_account_code:number;expense_account_name:string}>(`/accounting/journal-entries/${id}/expense-account`,{expense_account_code:expenseAccountCode})
 export type PostingAccount = { id:number; code:number; name:string; account_type:'ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE'; is_cash_account:boolean }
 export const getPostingAccounts = () => apiGet<PostingAccount[]>('/accounting/accounts')
-export type CardPaymentRequest = { credit_card_id:number; bank_account_id:number|null; payment_credit_card_id?:number|null; credit_card_account_code:number; payment_account_code:number; amount:number; transaction_date:string; description:string; record_in_history?:boolean; source_included_in_statement_on?:string; target_included_in_statement_on?:string }
+export type CardPaymentRequest = { credit_card_id:number; bank_account_id:number|null; payment_credit_card_id?:number|null; credit_card_account_code:number; payment_account_code:number; amount:number; transaction_date:string; description:string; record_in_history?:boolean; source_included_in_statement_on?:string; target_included_in_statement_on?:string; separate_payment_journal_id?:number }
 export const getCardsForStatementReconciliation = () => apiGet<CreditCardAccount[]>('/accounting/credit-cards?include_closed=true')
 export const registerHistoricalCard = (request: {issuer_bank:string; card_name:string; last4:string; currency_code:string}) =>
   apiPost<{id:number; last4:string; is_active:boolean; is_history_only:boolean}>('/accounting/credit-cards/history-only', request)

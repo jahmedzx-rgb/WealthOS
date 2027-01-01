@@ -148,13 +148,20 @@ class CardPaymentService:
         equity = self.account_resolver.get_by_code(3150)
         first = datetime.combine(transaction_day - timedelta(days=1), time.min, SAUDI)
         last = datetime.combine(transaction_day + timedelta(days=2), time.min, SAUDI)
-        duplicate = (self.db.query(JournalEntry.id).join(JournalLine)
+        possible_duplicates = (self.db.query(JournalEntry.id, JournalEntry.related_reference).join(JournalLine)
                      .filter(JournalEntry.user_id == self.user_id, JournalEntry.transaction_date >= first,
                              JournalEntry.transaction_date < last, JournalLine.account_id == liability.id,
                              JournalLine.credit == request.amount, or_(
                                  JournalEntry.related_reference.startswith(f"credit-card-sadad:{source.id}:"),
                                  JournalEntry.related_reference.like(f"credit-card-sadad:%:{target.id}"),
-                             )).first())
+                             )).distinct().all())
+        distinct_id = request.separate_payment_journal_id
+        if distinct_id and not any(
+            entry_id == distinct_id and not reference.startswith(f"credit-card-sadad:{source.id}:")
+            for entry_id, reference in possible_duplicates
+        ):
+            raise ValueError("The selected journal must be a separate payment from a different card to the same recipient.")
+        duplicate = any(entry_id != distinct_id for entry_id, _ in possible_duplicates)
         if duplicate:
             raise ValueError("A matching card payment is already in the ledger. Check the existing entry.")
 

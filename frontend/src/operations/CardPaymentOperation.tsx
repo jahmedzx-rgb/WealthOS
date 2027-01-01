@@ -41,6 +41,7 @@ export default function CardPaymentOperation() {
   const [reconcileHistory, setReconcileHistory] = useState(false)
   const [sourceStatementDate, setSourceStatementDate] = useState('')
   const [targetStatementDate, setTargetStatementDate] = useState('')
+  const [separatePaymentJournal, setSeparatePaymentJournal] = useState('')
   const [archiveBank, setArchiveBank] = useState('')
   const [archiveName, setArchiveName] = useState('')
   const [archiveLast4, setArchiveLast4] = useState('')
@@ -98,6 +99,7 @@ export default function CardPaymentOperation() {
       record_in_history: historicalPayment,
       source_included_in_statement_on: historicalPayment && sourceStatementDate ? sourceStatementDate : undefined,
       target_included_in_statement_on: historicalPayment && targetStatementDate ? targetStatementDate : undefined,
+      separate_payment_journal_id: historicalPayment && separatePaymentJournal ? Number(separatePaymentJournal) : undefined,
     });setAmount('');setMessage(t('Credit Card Payment Posted Successfully.'));await Promise.allSettled([imported.confirm(postingReference(result,'credit-card-payment'),'CREDIT_CARD',Number(effectiveCardId)),financial.refresh()])}catch(reason){setMessage(t(reason instanceof Error?reason.message:'Unable to post the card payment.'))}finally{postingRef.current=false;setPosting(false)}}
   return <OperationForm className="card-payment-operation" title="Credit Card Payment" onSubmit={submit}>
     <section className="card-payment__statement">
@@ -114,11 +116,13 @@ export default function CardPaymentOperation() {
           setReconcileHistory(event.target.checked)
           setSourceStatementDate('')
           setTargetStatementDate('')
+          setSeparatePaymentJournal('')
         }}/>
       </label>}
       {historicalPayment && <>
         <label><span>{t('Source card statement date')}</span><DateInput type="date" value={sourceStatementDate} onChange={event => setSourceStatementDate(event.target.value)}/></label>
         {!selectedCard?.is_history_only && <label><span>{t('Receiving card statement date')}</span><DateInput type="date" value={targetStatementDate} onChange={event => setTargetStatementDate(event.target.value)}/></label>}
+        {sourceStatementDate && targetStatementDate && <label><span>{t('Journal ID of a separate same-amount payment (optional)')}</span><input type="number" min="1" step="1" value={separatePaymentJournal} onChange={event => setSeparatePaymentJournal(event.target.value)}/></label>}
         <p className="card-payment__tracking-note">{t('Enter a statement date only for a card whose balance already includes this payment.')}</p>
       </>}
       <label><span>{t('Amount Paid')}</span><input type="number" min="0.01" step="0.01" value={amount} onChange={event=>setAmount(event.target.value)}/></label>

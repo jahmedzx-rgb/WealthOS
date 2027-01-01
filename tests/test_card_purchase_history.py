@@ -12,6 +12,8 @@ from app.accounting.models.credit_card_account import CreditCardAccount
 from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.journal import JournalLineInput
+from app.accounting.schemas.card_payment import CardPaymentRequest
+from app.accounting.services.card_payment_service import CardPaymentService
 from app.accounting.services.card_purchase_history import (
     HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, historical_zero_opening_date, reconcile_card_purchases,
     set_historical_card_opening,
@@ -126,3 +128,23 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         result = reconcile_historical_card_payments(db, 1, card.id, commit)
         assert [row["status"] for row in result["rows"]] == ["already_recorded", "needs_statement"]
         assert db.query(JournalEntry).count() == 12
+
+        second_source = CreditCardAccount(user_id=1, issuer_bank="Second bank", card_name="World", last4="9999",
+                                          currency_code="SAR", credit_limit=1000, current_balance=200)
+        db.add(second_source)
+        db.flush()
+        service = CardPaymentService(db, 1)
+        request = CardPaymentRequest(
+            credit_card_id=card.id, payment_credit_card_id=second_source.id,
+            credit_card_account_code=2110, payment_account_code=2110, amount=Decimal("30"),
+            transaction_date=datetime(2026, 8, 15, tzinfo=SAUDI), record_in_history=True,
+            source_included_in_statement_on=date(2026, 9, 1), target_included_in_statement_on=date(2026, 9, 1),
+        )
+        with pytest.raises(ValueError, match="matching card payment"):
+            service.execute(request)
+        distinct = request.model_copy(update={"separate_payment_journal_id": result["rows"][0]["journal_entry_id"]})
+        service.execute(distinct)
+        with pytest.raises(ValueError, match="matching card payment"):
+            service.execute(distinct)
+        assert card.current_balance == Decimal("750")
+        assert second_source.current_balance == Decimal("200")
