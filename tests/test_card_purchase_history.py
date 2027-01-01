@@ -13,7 +13,8 @@ from app.accounting.models.journal_entry import JournalEntry
 from app.accounting.models.journal_line import JournalLine
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.card_purchase_history import (
-    HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, reconcile_card_purchases, set_historical_card_opening,
+    HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, historical_zero_opening_date, reconcile_card_purchases,
+    set_historical_card_opening,
 )
 from app.accounting.services.card_statement_service import SAUDI
 from app.accounting.services.historical_card_payments import HistoricalCardPaymentBatch, reconcile_historical_card_payments
@@ -80,13 +81,17 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
                                    auto_statement_started_at=baseline, auto_statement_opening_balance=450)
         db.add(source)
         db.flush()
+        ledger.post(user_id=1, description="Source opening", transaction_date=baseline,
+                    related_reference=f"credit-card:{source.id}",
+                    lines=[JournalLineInput(account_id=accounts[3150].id, debit=450),
+                           JournalLineInput(account_id=accounts[2110].id, credit=450)])
         zero = HistoricalCardOpening(opening_date=date(2026, 4, 1), opening_balance=Decimal("0"))
         assert set_historical_card_opening(db, 1, source.id, zero)["status"] == "ready"
-        assert source.historical_zero_opening_date is None
+        assert historical_zero_opening_date(db, source) is None
         assert set_historical_card_opening(db, 1, source.id, zero.model_copy(update={"preview": False}))["status"] == "recorded"
-        assert source.historical_zero_opening_date == date(2026, 4, 1)
+        assert historical_zero_opening_date(db, source) == date(2026, 4, 1)
         assert source.current_balance == Decimal("500")
-        assert db.query(JournalEntry).count() == 6
+        assert db.query(JournalEntry).count() == 7
         batch = HistoricalCardPaymentBatch(payments=[
             {"source_last4": "1170", "paid_on": "2026-08-15", "received_on": "2026-08-16", "amount": "30.00"},
             {"source_last4": "1170", "paid_on": "2026-09-07", "received_on": "2026-09-08", "amount": "45.00"},
@@ -96,7 +101,7 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         commit = batch.model_copy(update={"preview": False})
         result = reconcile_historical_card_payments(db, 1, card.id, commit)
         assert [row["status"] for row in result["rows"]] == ["posted", "needs_statement"]
-        assert db.query(JournalEntry).count() == 9
+        assert db.query(JournalEntry).count() == 10
 
         bank = BankAccount(user_id=1, bank_name="D360", account_type="CURRENT", account_name="Current",
                            account_identifier="6042", account_identifier_normalized="6042", current_balance=100)
@@ -115,9 +120,9 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         again_bank = reconcile_historical_card_payments(db, 1, card.id, commit_bank)
         assert again_bank["rows"][0]["status"] == "already_recorded"
         assert bank.current_balance == Decimal("65")
-        assert db.query(JournalEntry).count() == 11
+        assert db.query(JournalEntry).count() == 12
         assert card.current_balance == Decimal("750")
         assert source.current_balance == Decimal("500")
         result = reconcile_historical_card_payments(db, 1, card.id, commit)
         assert [row["status"] for row in result["rows"]] == ["already_recorded", "needs_statement"]
-        assert db.query(JournalEntry).count() == 11
+        assert db.query(JournalEntry).count() == 12

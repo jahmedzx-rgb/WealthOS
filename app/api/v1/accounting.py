@@ -74,7 +74,8 @@ from app.accounting.schemas.credit_card_account import ArchivedCardRecipientCorr
 from app.accounting.services.card_payment_service import CardPaymentService
 from app.accounting.services.historical_card_payments import HistoricalCardPaymentBatch, reconcile_historical_card_payments
 from app.accounting.services.card_purchase_history import (
-    HistoricalCardOpening, HistoricalCardPurchases, reconcile_card_purchases, set_historical_card_opening,
+    HistoricalCardOpening, HistoricalCardPurchases, historical_zero_opening_date, reconcile_card_purchases,
+    set_historical_card_opening,
 )
 from app.accounting.models.bank_account import BankAccount, BankAccountIdentifierAudit
 from app.accounting.schemas.bank_account import BankAccountRequest, BankAccountUpdateRequest, BankOpeningBalanceRequest
@@ -1030,6 +1031,7 @@ def credit_card_payment_history(card_id: int, db: Session = Depends(get_db), use
                         "role": role, "counterpart": counterpart, "description": entry.description,
                         "activity_url": f"/activity/{entry.id}"})
     projected_statement = statement_view(db, card)
+    zero_opening_date = historical_zero_opening_date(db, card)
     cutoff_date = projected_statement.get("statement_cutoff_date")
     paid_since_statement = sum((item["amount"] for item in history if item["role"] == "RECEIVED" and (cutoff_date is None or item["transaction_date"].date() > cutoff_date)), 0)
     payment_by_entry = {item["id"]: item for item in history}
@@ -1060,11 +1062,15 @@ def credit_card_payment_history(card_id: int, db: Session = Depends(get_db), use
             category = "PURCHASE" if reference.startswith("credit-card-expense:") else "CASHBACK" if reference.startswith("credit-card-cashback:") else "ADJUSTMENT" if reference.startswith("credit-card-adjustment:") else "OPENING_BALANCE"
             if reference.startswith(f"opening-credit-card:{card_id}:statement-start-"):
                 category = "ADJUSTMENT"
+            if zero_opening_date and category == "OPENING_BALANCE":
+                category = "ADJUSTMENT"
             counterpart = None
         transactions.append({"id": entry.id, "transaction_date": entry.transaction_date, "amount": abs(effect), "balance_effect": effect,
                              "category": category, "counterpart": counterpart, "description": entry.description,
                              "related_reference": entry.related_reference, "is_payment": payment is not None, "activity_url": f"/activity/{entry.id}"})
-    return {"card": {**{column.name: getattr(card, column.name) for column in card.__table__.columns}, **projected_statement}, "payments": history, "transactions": transactions, "paid_since_statement": paid_since_statement}
+    return {"card": {**{column.name: getattr(card, column.name) for column in card.__table__.columns},
+                     **projected_statement, "historical_zero_opening_date": zero_opening_date},
+            "payments": history, "transactions": transactions, "paid_since_statement": paid_since_statement}
 
 
 class CreditCardPaymentDateUpdate(BaseModel):
