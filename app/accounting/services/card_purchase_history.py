@@ -31,7 +31,7 @@ class HistoricalCardPurchases(BaseModel):
 
 class HistoricalCardOpening(BaseModel):
     opening_date: date
-    opening_balance: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    opening_balance: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     preview: bool = True
 
 
@@ -65,6 +65,27 @@ def card_opening_checkpoint(db: Session, user_id: int, card_id: int):
 
 
 def set_historical_card_opening(db: Session, user_id: int, card_id: int, request: HistoricalCardOpening) -> dict:
+    if request.opening_balance == 0:
+        card = db.query(CreditCardAccount).filter_by(
+            user_id=user_id, id=card_id, is_active=True, currency_code="SAR",
+        ).with_for_update().one_or_none()
+        if card is None or not card.auto_statement_started_at:
+            raise ValueError("An active SAR card with a statement checkpoint is required.")
+        checkpoint_date = aware(card.auto_statement_started_at).astimezone(SAUDI).date()
+        if request.opening_date >= checkpoint_date:
+            raise ValueError("The opening date must be earlier than the existing statement checkpoint.")
+        existing = db.query(JournalEntry.id).filter_by(
+            user_id=user_id, related_reference=f"opening-credit-card:{card.id}:statement-start-checkpoint",
+        ).first()
+        if existing or card.historical_zero_opening_date not in (None, request.opening_date):
+            raise ValueError("A different historical opening is already confirmed.")
+        if not request.preview and card.historical_zero_opening_date is None:
+            card.historical_zero_opening_date = request.opening_date
+            db.commit()
+        return {"opening_date": request.opening_date, "opening_balance": request.opening_balance,
+                "checkpoint_date": checkpoint_date, "current_balance": card.current_balance,
+                "status": "recorded" if card.historical_zero_opening_date else "ready"}
+
     card, baseline, baseline_day, liability, checkpoint, opening_debt, equity = card_opening_checkpoint(db, user_id, card_id)
     if request.opening_date >= baseline_day:
         raise ValueError("The opening date must be earlier than the existing statement checkpoint.")
@@ -72,6 +93,10 @@ def set_historical_card_opening(db: Session, user_id: int, card_id: int, request
     result = {"opening_date": request.opening_date, "opening_balance": request.opening_balance,
               "checkpoint_date": baseline_day, "checkpoint_balance": opening_debt.credit,
               "current_balance": card.current_balance}
+    if card.historical_zero_opening_date:
+        if request.opening_date != card.historical_zero_opening_date or request.opening_balance != 0:
+            raise ValueError("A different historical opening is already confirmed.")
+        return {**result, "status": "recorded"}
     if checkpoint.related_reference == reference + ":statement-start-checkpoint":
         existing = (db.query(JournalEntry, JournalLine)
                     .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
@@ -115,7 +140,7 @@ def set_historical_card_opening(db: Session, user_id: int, card_id: int, request
 def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: HistoricalCardPurchases) -> dict:
     card, baseline, baseline_day, liability, checkpoint, _, equity_line = card_opening_checkpoint(db, user_id, card_id)
     accounts = AccountResolver(db)
-    historical_opening = None
+    historical_opening = card.historical_zero_opening_date
     if checkpoint.related_reference == f"opening-credit-card:{card.id}:statement-start-checkpoint":
         entry = db.query(JournalEntry).filter_by(user_id=user_id, related_reference=f"opening-credit-card:{card.id}").one()
         historical_opening = aware(entry.transaction_date).astimezone(SAUDI).date()

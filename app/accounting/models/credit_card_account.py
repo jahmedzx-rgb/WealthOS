@@ -27,6 +27,7 @@ class CreditCardAccount(Base):
     auto_statement_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_statement_opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     auto_statement_opening_due: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    historical_zero_opening_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_fee_free: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     annual_fee: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=0)
     fee_renewal_day: Mapped[int | None] = mapped_column(Integer, nullable=True)

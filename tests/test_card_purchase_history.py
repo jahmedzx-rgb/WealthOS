@@ -80,6 +80,13 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
                                    auto_statement_started_at=baseline, auto_statement_opening_balance=450)
         db.add(source)
         db.flush()
+        zero = HistoricalCardOpening(opening_date=date(2026, 4, 1), opening_balance=Decimal("0"))
+        assert set_historical_card_opening(db, 1, source.id, zero)["status"] == "ready"
+        assert source.historical_zero_opening_date is None
+        assert set_historical_card_opening(db, 1, source.id, zero.model_copy(update={"preview": False}))["status"] == "recorded"
+        assert source.historical_zero_opening_date == date(2026, 4, 1)
+        assert source.current_balance == Decimal("500")
+        assert db.query(JournalEntry).count() == 6
         batch = HistoricalCardPaymentBatch(payments=[
             {"source_last4": "1170", "paid_on": "2026-08-15", "received_on": "2026-08-16", "amount": "30.00"},
             {"source_last4": "1170", "paid_on": "2026-09-07", "received_on": "2026-09-08", "amount": "45.00"},

@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { useLanguage } from '../context/LanguageContext'
 import { setHistoricalCardOpening } from '../services/accountingService'
 
-export default function HistoricalCardOpening({ cardId, onPosted }: { cardId: number; onPosted: () => void }) {
+export default function HistoricalCardOpening({ cardId, zeroOpeningDate, onPosted }: {
+  cardId: number; zeroOpeningDate?: string | null; onPosted: () => void
+}) {
   const { language } = useLanguage()
   const ar = language === 'ar'
   const [date, setDate] = useState('')
@@ -10,6 +12,12 @@ export default function HistoricalCardOpening({ cardId, onPosted }: { cardId: nu
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<Awaited<ReturnType<typeof setHistoricalCardOpening>> | null>(null)
+
+  if (zeroOpeningDate) {
+    return <p className="card-payment-history__panel" role="status">
+      {ar ? `الرصيد الافتتاحي المعتمد ${zeroOpeningDate} · ٠٫٠٠ ريال` : `Opening recorded ${zeroOpeningDate} · 0.00 SAR`}
+    </p>
+  }
 
   async function submit(preview: boolean) {
     setBusy(true)
