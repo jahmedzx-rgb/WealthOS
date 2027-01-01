@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 import re
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -15,10 +15,16 @@ from app.mobile_bridge.parser import is_sensitive_authentication_message, normal
 from app.mobile_bridge.senders import sender_group
 
 
+class VerifiedQueueLink(BaseModel):
+    operation_id: int = Field(gt=0)
+    journal_id: int = Field(gt=0)
+
+
 class PostedQueueMatchRequest(BaseModel):
     date_from: date
     date_to: date
     preview: bool = True
+    verified_links: list[VerifiedQueueLink] = Field(default_factory=list, max_length=250)
 
 
 _IMPORTED_REFERENCE = re.compile(r"(?:account-transfer|bank-income:\d+|deposit-income):imported:(\d+)$")
@@ -86,6 +92,61 @@ def _bank_sender(value: str) -> str:
     return "jazirabank" if key == "ajb" else key
 
 
+def _confirm_links(db, user_id, matches):
+    batch_ids = set()
+    for op, entry, _ in matches:
+        op.status = "CONFIRMED"
+        op.posting_reference = entry.related_reference
+        op.matched_entity_type = "journal_entry"
+        op.matched_entity_id = entry.id
+        op.posted_at = entry.created_at or datetime.now(UTC)
+        batch_ids.add(op.batch_id)
+    if batch_ids:
+        db.flush()
+        active_ids = {batch_id for batch_id, in db.query(ImportedOperation.batch_id)
+                      .filter(ImportedOperation.batch_id.in_(batch_ids), ImportedOperation.status == "PENDING")
+                      .group_by(ImportedOperation.batch_id)}
+        completed = batch_ids - active_ids
+        if completed:
+            db.query(ImportBatch).filter(ImportBatch.user_id == user_id, ImportBatch.id.in_(completed)).update(
+                {ImportBatch.status: "COMPLETED"}, synchronize_session=False)
+    db.commit()
+
+
+def _verified_card_links(links, operations, entries, amounts, cards):
+    pending = {op.id: op for op in operations}
+    if len({link.operation_id for link in links}) != len(links):
+        raise ValueError("A draft was selected more than once.")
+    matches = []
+    for link in links:
+        op, entry = pending.get(link.operation_id), entries.get(link.journal_id)
+        if op is None or entry is None or op.currency != "SAR" or op.amount not in amounts[entry.id]:
+            raise ValueError(f"Draft {link.operation_id} and journal {link.journal_id} do not have the same amount or are no longer available.")
+        body = normalize(op.description)
+        receipt = bool(_ENBD_RECEIPT.search(body))
+        card_match = _CARD_PAYMENT.fullmatch(entry.related_reference)
+        reference = re.fullmatch(r"credit-card-(expense|payment):(\d+)", entry.related_reference)
+        funded = card_match and not receipt
+        card_id = int(card_match[1 if funded else 2]) if card_match else int(reference[2]) if reference else None
+        card = cards.get(card_id)
+        entry_day = aware(entry.transaction_date).astimezone(SAUDI).date()
+        journal_receipt = _RECEIPT_DAY.search(entry.description) if receipt else None
+        if journal_receipt:
+            entry_day = date.fromisoformat(journal_receipt[1])
+        notice_day = _operation_day(op.transaction_date)
+        if receipt and notice_day:
+            notice_day = _receipt_day(body, notice_day)
+        valid_direction = bool(card_match or (reference and (reference[1] == "payment") == receipt))
+        if (not card or card.issuer_bank.casefold() != "enbd" or card.last4 not in {"2750", "0972"}
+                or not _ENBD_SENDER.search(body) or not set(_CARD_SUFFIX.findall(body)) & {"2750", "0972"}
+                or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
+                or is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text)
+                or _NONFINANCIAL.search(body)):
+            raise ValueError(f"Draft {op.id} does not match the card, direction, or date of journal {entry.id}.")
+        matches.append((op, entry, receipt))
+    return matches
+
+
 def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchRequest) -> dict:
     if request.date_to < request.date_from:
         raise ValueError("Select a valid review period.")
@@ -105,7 +166,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         if match := _IMPORTED_REFERENCE.fullmatch(entry.related_reference):
             source_entries[int(match[1])].append(entry)
     by_id = {entry.id: entry for entry in journals}
-    first = datetime.combine(request.date_from - timedelta(days=1), time.min, SAUDI)
+    first = datetime.combine(request.date_from - timedelta(days=2), time.min, SAUDI)
     last = datetime.combine(request.date_to + timedelta(days=3), time.min, SAUDI)
     lines = (db.query(JournalLine.journal_entry_id, JournalLine.debit, JournalLine.credit)
              .join(JournalEntry).filter(JournalEntry.user_id == user_id,
@@ -114,6 +175,15 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
     for entry_id, debit, credit in lines:
         amounts[entry_id].update(value for value in (debit, credit) if value > 0)
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
+    if request.verified_links:
+        matches = _verified_card_links(request.verified_links, operations, by_id, amounts, cards)
+        if not request.preview:
+            _confirm_links(db, user_id, matches)
+        return {"pending": len(operations) if request.preview else pending.count(),
+                "matched": len(matches), "linked": 0 if request.preview else len(matches),
+                "emirates_sadad": sum(receipt for _, _, receipt in matches),
+                "emirates_journals": len({entry.id for _, entry, _ in matches}),
+                "emirates_linked_journals": 0, "emirates_total_journals": 0, "emirates_purchases": 0}
     known_sadads = defaultdict(set)
     known_snb_preposting_sadads = defaultdict(set)
     known_bank_sadads = defaultdict(set)
@@ -238,24 +308,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
 
     emirates_entries = {entry.id for _, entry, emirates in matches if emirates}
     if not request.preview:
-        batch_ids = set()
-        for op, entry, _ in matches:
-            op.status = "CONFIRMED"
-            op.posting_reference = entry.related_reference
-            op.matched_entity_type = "journal_entry"
-            op.matched_entity_id = entry.id
-            op.posted_at = entry.created_at or datetime.now(UTC)
-            batch_ids.add(op.batch_id)
-        if batch_ids:
-            db.flush()
-            active_ids = {batch_id for batch_id, in db.query(ImportedOperation.batch_id)
-                          .filter(ImportedOperation.batch_id.in_(batch_ids), ImportedOperation.status == "PENDING")
-                          .group_by(ImportedOperation.batch_id)}
-            completed = batch_ids - active_ids
-            if completed:
-                db.query(ImportBatch).filter(ImportBatch.user_id == user_id, ImportBatch.id.in_(completed)).update(
-                    {ImportBatch.status: "COMPLETED"}, synchronize_session=False)
-        db.commit()
+        _confirm_links(db, user_id, matches)
     linked_emirates = (db.query(ImportedOperation.matched_entity_id).join(ImportBatch)
                        .filter(ImportBatch.user_id == user_id, ImportedOperation.status == "CONFIRMED",
                                ImportedOperation.matched_entity_type == "journal_entry",

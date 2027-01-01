@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+import pytest
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from app.accounting.services.card_statement_service import SAUDI
 from app.core.models.user import User
 from app.database.base import Base
 from app.document_imports.models import ImportBatch, ImportedOperation
-from app.document_imports.posted_reconciliation import PostedQueueMatchRequest, reconcile_posted_queue
+from app.document_imports.posted_reconciliation import PostedQueueMatchRequest, VerifiedQueueLink, reconcile_posted_queue
 
 
 def test_queue_links_only_verified_owner_operations_without_posting():
@@ -119,4 +120,22 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         assert reconcile_posted_queue(db, 1, apply)["linked"] == 2
         assert before_posting.matched_entity_id == after_credit.matched_entity_id == statement_sadad.id
         assert late_source.status == wrong_card.status == "PENDING"
+        assert db.query(JournalEntry).count() == 6
+
+        verified = draft(30, batch.id, "EmiratesNBD · شراء بطاقة نقاط بيع بطاقة: XX2750 لدى: LULU HYPER YANBU")
+        verified.amount = purchase.amount
+        foreign = draft(31, other_batch.id, verified.description)
+        foreign.amount = verified.amount
+        db.commit()
+        chosen = request.model_copy(update={"verified_links": [VerifiedQueueLink(
+            operation_id=verified.id, journal_id=statement_purchase.id)]})
+        assert reconcile_posted_queue(db, 1, chosen)["matched"] == 1
+        assert verified.status == "PENDING"
+        with pytest.raises(ValueError):
+            reconcile_posted_queue(db, 1, chosen.model_copy(update={
+                "verified_links": [VerifiedQueueLink(operation_id=foreign.id, journal_id=statement_purchase.id)],
+            }))
+        assert reconcile_posted_queue(db, 1, chosen.model_copy(update={"preview": False}))["linked"] == 1
+        assert verified.matched_entity_id == statement_purchase.id
+        assert foreign.status == "PENDING"
         assert db.query(JournalEntry).count() == 6
