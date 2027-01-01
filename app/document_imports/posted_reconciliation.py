@@ -158,6 +158,11 @@ def _verified_card_links(links, operations, entries, amounts, cards, banks):
         sab_suffixes = {"3993", "1983"} if receipt else {"3993"}
         sab_notice = (card and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
                       and sab_sender and suffixes & sab_suffixes)
+        if sab_sender and card and card.issuer_bank.casefold() == "snb" and not receipt and reference and reference[1] == "payment":
+            bank_memo = _BANK_PAYMENT_MEMO.fullmatch(entry.description)
+            source = re.search(r"سداد\s+فاتورة\s+من\s*:\s*\*+(\d{3,4})\s+مفوتر\s*:\s*016\b", body)
+            sab_notice = valid_direction = bool(bank_memo and bank_memo[1].casefold() == "sab" and source
+                and bank_memo[2].endswith(source[1]) and bank_memo[3] == card.last4)
         if cash_advance and sab_sender and card and card.issuer_bank.casefold() == "sab":
             bank = banks.get(int(cash_advance[2]))
             credited = re.search(r"تم\s+تحويل\s+(?:الى|إلى)\s+حسابك\s+\**(\d{3,4})\b", body)

@@ -172,3 +172,14 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
             record_credit_card_cash_advance(historical_deposit, db, db.get(User, 1))
         assert duplicate_deposit.value.status_code == 409
         assert bank.current_balance == Decimal("140")
+
+        later_bank_payment = HistoricalCardPaymentBatch(payments=[{
+            "source_bank_id": bank.id, "source_last4": "6042", "paid_on": "2026-10-19", "received_on": "2026-10-20",
+            "amount": "30.00", "receiving_statement_on": "2026-11-10",
+        }])
+        assert reconcile_historical_card_payments(db, 1, card.id, later_bank_payment)["rows"][0]["status"] == "ready"
+        later_commit = later_bank_payment.model_copy(update={"preview": False})
+        assert reconcile_historical_card_payments(db, 1, card.id, later_commit)["rows"][0]["status"] == "posted"
+        assert reconcile_historical_card_payments(db, 1, card.id, later_commit)["rows"][0]["status"] == "already_recorded"
+        assert bank.current_balance == Decimal("110")
+        assert card.current_balance == Decimal("750")

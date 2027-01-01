@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -21,6 +21,7 @@ class StatementPaymentMatch(BaseModel):
     paid_on: date
     received_on: date
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    receiving_statement_on: date | None = None
 
 
 class HistoricalCardPaymentBatch(BaseModel):
@@ -85,6 +86,7 @@ def reconcile_historical_card_payments(
     result = []
     seen = set()
     service = CardPaymentService(db, user_id)
+    cash_account = service.account_resolver.get_by_code(1120) if bank_ids else None
     for row in batch.payments:
         if not row.paid_on <= row.received_on <= row.paid_on + timedelta(days=5):
             raise ValueError("The receiving statement date must be within five days of the payment.")
@@ -94,6 +96,12 @@ def reconcile_historical_card_payments(
         item = {**row.model_dump(), "status": "needs_source"}
         seen.add(key)
         bank = banks.get(row.source_bank_id)
+        checkpoint = target_checkpoint
+        if row.receiving_statement_on:
+            checkpoint = row.receiving_statement_on
+            if (row.source_bank_id is None or checkpoint < row.received_on
+                    or datetime.combine(checkpoint, time(23, 59, 59), SAUDI) > datetime.now(UTC)):
+                raise ValueError("Use an issued receiving card statement that includes this bank payment.")
         if row.source_bank_id is not None:
             if not bank or not bank.account_identifier.endswith(row.source_last4):
                 result.append(item)
@@ -116,6 +124,10 @@ def reconcile_historical_card_payments(
             if (line.credit == row.amount or line.debit == row.amount)
             and row.paid_on - timedelta(days=1) <= aware(entry.transaction_date).astimezone(SAUDI).date()
                 <= row.received_on + timedelta(days=1)
+            and (not row.receiving_statement_on or entry.related_reference == reference
+                 or ((entry.related_reference or "").startswith("credit-card-sadad:")
+                     and entry.related_reference.endswith(f":{target.id}"))
+                 or (cash_account and line.account_id == cash_account.id and line.credit == row.amount))
         ]
         exact = next((entry for entry in matches if entry.related_reference == reference and
                       (bank is None or entry.description == f"SADAD · {bank.bank_name} •• {row.source_last4} "
@@ -124,10 +136,10 @@ def reconcile_historical_card_payments(
             result.append({**item, "status": "already_recorded", "journal_entry_id": exact.id})
         elif matches:
             result.append({**item, "status": "review_existing", "journal_entry_id": matches[0].id})
-        elif (row.paid_on >= source_checkpoint or row.received_on >= target_checkpoint
+        elif ((not row.receiving_statement_on and (row.paid_on >= source_checkpoint or row.received_on >= target_checkpoint))
               or (bank is not None and bank_openings.get(bank.id, date.min) >= row.paid_on)):
             result.append({**item, "status": "needs_statement"})
-        elif any(period.period_start <= max(source_checkpoint, target_checkpoint)
+        elif any(period.period_start <= max(source_checkpoint, checkpoint)
                  and period.period_end >= row.paid_on for period in closed):
             result.append({**item, "status": "closed_period"})
         elif bank is not None and has_insufficient_balance(bank.current_balance, row.amount):
@@ -135,7 +147,7 @@ def reconcile_historical_card_payments(
         elif batch.preview:
             result.append({**item, "status": "ready"})
         elif bank is not None:
-            entry = _post_bank_payment(service, bank, target, row, target_checkpoint)
+            entry = _post_bank_payment(service, bank, target, row, checkpoint)
             result.append({**item, "status": "posted", "journal_entry_id": entry.id})
         else:
             entry = service.execute_in_statement_history(CardPaymentRequest(

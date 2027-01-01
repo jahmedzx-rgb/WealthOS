@@ -15,13 +15,14 @@ export default function HistoricalCardPayments({ cardId, onPosted }: { cardId: n
     setError('')
     try {
       const payments = source.trim().split(/\r?\n/).map(line => {
-        const [source, paid_on, received_on, amount, ...extra] = line.split('\t')
+        const [source, paid_on, received_on, amount, receiving_statement_on, ...extra] = line.split('\t')
         const sourceMatch = /^(?:(\d+)\/)?(\d{4})$/.exec(source)
         if (!sourceMatch || !paid_on || !received_on || !amount || extra.length) {
           throw new Error(ar ? 'أدخل أربعة حقول مفصولة بعلامة تبويب في كل سطر.' : 'Enter four tab-separated fields per row.')
         }
         const [, bankId, source_last4] = sourceMatch
-        return { source_last4, source_bank_id: bankId ? Number(bankId) : undefined, paid_on, received_on, amount }
+        return { source_last4, source_bank_id: bankId ? Number(bankId) : undefined, paid_on, received_on, amount,
+          receiving_statement_on: receiving_statement_on || undefined }
       })
       const next = await reconcileHistoricalCardPayments(cardId, payments, preview)
       setResult(next)
@@ -51,6 +52,7 @@ export default function HistoricalCardPayments({ cardId, onPosted }: { cardId: n
     <summary>{ar ? 'مطابقة سدادات البطاقات السابقة' : 'Reconcile historical card payments'}</summary>
     <label>
       {ar ? 'آخر أربعة أرقام للمصدر (معرّف الحساب/آخر أربعة أرقام للسداد البنكي)، تاريخ الدفع، تاريخ وصوله، المبلغ' : 'Source last four (account ID/last four for a bank), paid date, receipt date, amount'}
+      <small>{ar ? 'يمكن إضافة تاريخ إصدار كشف البطاقة كحقل خامس لسداد بنكي مشمول في الكشف.' : 'For a bank payment covered by an issued card statement, enter its issue date as the fifth field.'}</small>
       <textarea aria-label={ar ? 'سطور السدادات' : 'Payment match rows'} rows={5} dir="ltr" value={source} disabled={busy}
         onChange={event => { setSource(event.target.value); setResult(null) }}/>
     </label>

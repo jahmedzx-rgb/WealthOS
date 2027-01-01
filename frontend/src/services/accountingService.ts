@@ -148,7 +148,7 @@ export const reconcileHistoricalCardPurchases = (cardId:number,purchases:Histori
 export const setHistoricalCardOpening = (cardId: number, opening_date: string, opening_balance: string, preview: boolean) =>
   apiPost<{ opening_date: string; opening_balance: string; current_balance: string; status: 'ready' | 'recorded' }>(
     `/accounting/credit-cards/${cardId}/historical-opening`, { opening_date, opening_balance, preview })
-export type HistoricalCardPayment = { source_last4: string; source_bank_id?: number; paid_on: string; received_on: string; amount: string }
+export type HistoricalCardPayment = { source_last4: string; source_bank_id?: number; paid_on: string; received_on: string; amount: string; receiving_statement_on?: string }
 export const reconcileHistoricalCardPayments = (cardId: number, payments: HistoricalCardPayment[], preview: boolean) =>
   apiPost<{ current_balance: string; bank_balances: Record<number, string>; rows: (HistoricalCardPayment & {status: string; journal_entry_id?: number})[] }>(
     `/accounting/credit-cards/${cardId}/historical-payments`, { payments, preview })
