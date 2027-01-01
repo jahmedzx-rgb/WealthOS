@@ -162,7 +162,13 @@ def _verified_card_links(links, operations, entries, amounts, cards, banks):
                 bank = banks.get(int(cash_advance[2]))
                 snb_notice = valid_direction = bool(bank and bank.account_identifier.endswith(suffix[1]))
             elif snb_receipt and reference and reference[1] == "payment" and suffix:
-                snb_notice = bool(re.search(rf"from\s+{suffix[1]}\s+to\s+{card.last4}\b", entry.description, re.I))
+                snb_notice = bool(re.search(rf"from\s+{suffix[1]}\s+to\s+{card.last4}\b", entry.description, re.I)
+                                  or re.fullmatch(rf"SNB statement · سداد بطاقة {card.last4} من (?:الرواتب|الجاري) {suffix[1]} · \d{{2}}/\d{{2}}/\d{{4}}", entry.description))
+            elif funded and notice_day == entry_day and _SADAD.search(body) and re.search(r"مفوتر\s*:?\s*029\b", body):
+                recipient = cards.get(int(card_match[2]))
+                snb_notice = bool(recipient and recipient.issuer_bank.casefold() == "sab" and re.fullmatch(
+                    rf"SADAD · SNB {card.last4} to SAB {recipient.last4} · confirmed receipt {entry_day}", entry.description,
+                ))
         if (not (enbd_notice or sab_notice or snb_notice)
                 or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
                 or is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text)

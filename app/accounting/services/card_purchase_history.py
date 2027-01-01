@@ -52,7 +52,7 @@ def historical_zero_opening_date(db: Session, card: CreditCardAccount) -> date |
         return None
 
 
-def card_opening_checkpoint(db: Session, user_id: int, card_id: int):
+def card_opening_checkpoint(db: Session, user_id: int, card_id: int, *, allow_legacy_purchase_opening: bool = False):
     card = db.query(CreditCardAccount).filter_by(user_id=user_id, id=card_id, is_active=True).with_for_update().one_or_none()
     if card is None or not card.auto_statement_started_at or card.currency_code != "SAR":
         raise ValueError("A SAR card with an existing opening balance is required.")
@@ -69,10 +69,19 @@ def card_opening_checkpoint(db: Session, user_id: int, card_id: int):
                .filter(JournalEntry.user_id == user_id,
                        JournalEntry.related_reference.in_(references),
                        JournalLine.account_id == liability.id, JournalLine.credit > 0).all())
-    if len(opening) != 1 or aware(opening[0][0].transaction_date).astimezone(SAUDI).date() != baseline_day:
+    if len(opening) != 1:
         raise ValueError("A single opening journal must match the card's opening date.")
     # The issued statement balance can be updated independently of opening debt.
     opening_entry, opening_debt = opening[0]
+    opening_at = aware(opening_entry.transaction_date)
+    opening_day = opening_at.astimezone(SAUDI).date()
+    if opening_day != baseline_day:
+        legacy_opening = (allow_legacy_purchase_opening and opening_entry.related_reference == f"credit-card:{card.id}"
+                          and opening_day == baseline_day - timedelta(days=1)
+                          and opening_debt.credit == card.auto_statement_opening_balance)
+        if not legacy_opening:
+            raise ValueError("A single opening journal must match the card's opening date.")
+        baseline, baseline_day = opening_at, opening_day
     equity_line = (db.query(JournalLine).join(Account, Account.id == JournalLine.account_id)
                    .filter(JournalLine.journal_entry_id == opening_entry.id, Account.code.in_((3150, 3200)),
                            JournalLine.debit == opening_debt.credit, JournalLine.credit == 0).one_or_none())
@@ -165,7 +174,9 @@ def set_historical_card_opening(db: Session, user_id: int, card_id: int, request
 
 
 def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: HistoricalCardPurchases) -> dict:
-    card, baseline, baseline_day, liability, checkpoint, _, equity_line = card_opening_checkpoint(db, user_id, card_id)
+    card, baseline, baseline_day, liability, checkpoint, _, equity_line = card_opening_checkpoint(
+        db, user_id, card_id, allow_legacy_purchase_opening=True,
+    )
     accounts = AccountResolver(db)
     historical_opening = historical_zero_opening_date(db, card)
     if checkpoint.related_reference == f"opening-credit-card:{card.id}:statement-start-checkpoint":

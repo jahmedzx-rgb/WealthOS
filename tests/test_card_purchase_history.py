@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -57,6 +57,13 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         preview = reconcile_card_purchases(db, 1, card.id, HistoricalCardPurchases(purchases=rows))
         assert [row['status'] for row in preview['rows']] == ["review_existing", "ready"]
         assert db.query(JournalEntry).count() == 2
+        card.auto_statement_started_at = baseline + timedelta(days=1)
+        with pytest.raises(ValueError, match="single opening journal"):
+            reconcile_card_purchases(db, 1, card.id, HistoricalCardPurchases(purchases=rows))
+        card.auto_statement_opening_balance = Decimal("600")
+        assert reconcile_card_purchases(db, 1, card.id, HistoricalCardPurchases(purchases=rows))["opening_date"] == baseline.date()
+        card.auto_statement_started_at = baseline
+        card.auto_statement_opening_balance = Decimal("550")
 
         request = HistoricalCardPurchases(purchases=rows, preview=False)
         posted = reconcile_card_purchases(db, 1, card.id, request)
