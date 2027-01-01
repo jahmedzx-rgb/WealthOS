@@ -43,7 +43,7 @@ export default function PostedQueueReconciliation({ onLinked }: { onLinked: () =
       <input dir="ltr" value={to} placeholder="YYYY-MM-DD" onChange={e => { setTo(e.target.value); setResult(null) }} disabled={busy}/>
     </label>
     <details>
-      <summary>{ar ? 'مطابقة قيود الإمارات المتحققة من الكشف' : 'Match Emirates card entries verified against a statement'}</summary>
+      <summary>{ar ? 'مطابقة قيود البطاقات المتحققة من الكشف' : 'Match card entries verified against a statement'}</summary>
       <label>{ar ? 'رقم الرسالة ثم رقم القيد، كل تطابق في سطر' : 'Enter the draft ID and journal ID, one pair per line'}
         <textarea dir="ltr" rows={4} value={verifiedRows} onChange={e => {setVerifiedRows(e.target.value); setResult(null)}} disabled={busy}/>
       </label>

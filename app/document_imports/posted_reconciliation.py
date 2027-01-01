@@ -137,8 +137,16 @@ def _verified_card_links(links, operations, entries, amounts, cards):
         if receipt and notice_day:
             notice_day = _receipt_day(body, notice_day)
         valid_direction = bool(card_match or (reference and (reference[1] == "payment") == receipt))
-        if (not card or card.issuer_bank.casefold() != "enbd" or card.last4 not in {"2750", "0972"}
-                or not _ENBD_SENDER.search(body) or not set(_CARD_SUFFIX.findall(body)) & {"2750", "0972"}
+        suffixes = set(_CARD_SUFFIX.findall(body))
+        sender, separator, _ = body.partition(" · ")
+        enbd_notice = (card and card.issuer_bank.casefold() == "enbd" and card.last4 in {"2750", "0972"}
+                       and _ENBD_SENDER.search(body) and suffixes & {"2750", "0972"})
+        if receipt:
+            suffixes.update(re.findall(r"\(\*{2,}(\d{4})\)", body))
+        sab_suffixes = {"3993", "1983"} if receipt else {"3993"}
+        sab_notice = (card and card_match and card.issuer_bank.casefold() == "sab" and card.last4 == "3993"
+                      and separator and _bank_sender(sender) == "sab" and suffixes & sab_suffixes)
+        if (not (enbd_notice or sab_notice)
                 or not valid_direction or not notice_day or abs((notice_day - entry_day).days) > 2
                 or is_sensitive_authentication_message(op.description) or is_sensitive_authentication_message(op.source_text)
                 or _NONFINANCIAL.search(body)):
