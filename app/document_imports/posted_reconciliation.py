@@ -26,6 +26,9 @@ _CARD_PAYMENT = re.compile(r"credit-card-sadad:(\d+):(\d+)$")
 _BANK_PAYMENT = re.compile(r"credit-card-payment:(\d+)$")
 _BANK_PAYMENT_MEMO = re.compile(r"^SADAD · (.+?) •• (\d{4}) to •• (\d{4}) · confirmed receipt (\d{4}-\d{2}-\d{2})$")
 _RECEIPT_DAY = re.compile(r"confirmed receipt (\d{4}-\d{2}-\d{2})$")
+_STATEMENT_CARD_PAYMENT = re.compile(
+    r"^SADAD · SNB (\d{4}) to ENBD (\d{4}) · confirmed receipt \d{4}-\d{2}-\d{2}$"
+)
 _SADAD = re.compile(r"سداد[\s:]+(?:فاتورة|فاتوره)|bill\s*payment|sadad", re.I)
 _BILLER_125 = re.compile(
     r"(?:مفوتر|biller)\s*[:\s-]*125\b|\bEmirates\s+NBD\s+Payments\b|مدفوعات\s+بنك\s+ال[اأإ]\s*مارات",
@@ -112,6 +115,7 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         amounts[entry_id].update(value for value in (debit, credit) if value > 0)
     cards = {card.id: card for card in db.query(CreditCardAccount).filter_by(user_id=user_id, currency_code="SAR")}
     known_sadads = defaultdict(set)
+    known_snb_preposting_sadads = defaultdict(set)
     known_bank_sadads = defaultdict(set)
     known_receipts = defaultdict(set)
     known_purchases = defaultdict(list)
@@ -151,13 +155,24 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         if not recipient or recipient.issuer_bank.casefold() != "enbd" or recipient.last4 not in {"2750", "0972"}:
             continue
         receipt_day = date.fromisoformat(receipt_match[1])
+        statement_payment = _STATEMENT_CARD_PAYMENT.fullmatch(entry.description) if card_match else None
+        matched_statement_cards = bool(
+            statement_payment and payer.issuer_bank.casefold() == "snb"
+            and statement_payment.groups() == (payer.last4, recipient.last4)
+        )
         enbd_journal_ids.add(entry.id)
         for amount in values:
             if card_match:
                 known_sadads[payer.last4, day, amount].add(entry.id)
+                # The source statement can post on the day after the SADAD notice.
+                if matched_statement_cards:
+                    known_snb_preposting_sadads[payer.last4, day - timedelta(days=1), amount].add(entry.id)
             else:
                 known_bank_sadads[_bank_sender(bank_memo[1]), day, amount].add((bank_memo[2], entry.id))
             known_receipts[receipt_day, amount].add(entry.id)
+            # Emirates can send its confirmation a day after the statement credit.
+            if matched_statement_cards:
+                known_receipts[receipt_day + timedelta(days=1), amount].add(entry.id)
 
     pending_memos = Counter((_operation_day(op.transaction_date), op.amount, _memo(op.description))
                             for op in operations if op.currency == "SAR" and op.amount)
@@ -182,9 +197,11 @@ def reconcile_posted_queue(db: Session, user_id: int, request: PostedQueueMatchR
         matching_payment = set()
         if not _NONFINANCIAL.search(body):
             if _SADAD.search(body) and _BILLER_125.search(body):
+                sender, separator, notice = body.partition(" · ")
                 for last4 in set(_CARD_SUFFIX.findall(body)):
                     matching_payment.update(known_sadads[last4, day, amount])
-                sender, separator, notice = body.partition(" · ")
+                    if separator and _bank_sender(sender) == "snb":
+                        matching_payment.update(known_snb_preposting_sadads[last4, day, amount])
                 bank_amount = _BANK_NOTICE_AMOUNT.search(notice)
                 bank_suffix = _BANK_NOTICE_SUFFIX.search(notice)
                 if separator and not _CARD_SUFFIX.search(notice) and bank_amount and Decimal(bank_amount[1].replace(",", "")) == amount:

@@ -102,3 +102,21 @@ def test_queue_links_only_verified_owner_operations_without_posting():
         assert jazira_notice.matched_entity_id == jazira_payment.id
         assert wrong_account.status == wrong_amount.status == "PENDING"
         assert db.query(JournalEntry).count() == 5
+
+        statement_sadad = JournalEntry(
+            user_id=1, transaction_date=datetime(2026, 1, 16, 12, tzinfo=SAUDI),
+            related_reference="credit-card-sadad:1:2",
+            description="SADAD · SNB 1170 to ENBD 2750 · confirmed receipt 2026-01-16",
+        )
+        db.add(statement_sadad)
+        db.flush()
+        db.add(JournalLine(journal_entry_id=statement_sadad.id, account_id=liability.id, debit=2000, credit=0))
+        before_posting = draft(26, batch.id, source_text, "2026-01-15")
+        after_credit = draft(27, batch.id, "EmiratesNBD · بطاقة ائتمانية: تأكيد السداد بطاقة: XX2750 مبلغ 2000 SAR\nفي: 17-01-2026", "2026-01-17")
+        late_source = draft(28, batch.id, source_text, "2026-01-17")
+        wrong_card = draft(29, batch.id, source_text.replace("1170", "5782"), "2026-01-15")
+        db.commit()
+        assert reconcile_posted_queue(db, 1, apply)["linked"] == 2
+        assert before_posting.matched_entity_id == after_credit.matched_entity_id == statement_sadad.id
+        assert late_source.status == wrong_card.status == "PENDING"
+        assert db.query(JournalEntry).count() == 6
