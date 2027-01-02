@@ -18,7 +18,7 @@ from app.accounting.services.card_purchase_history import (
     HistoricalCardOpening, HistoricalCardPurchases, StatementPurchase, historical_zero_opening_date, reconcile_card_purchases,
     set_historical_card_opening,
 )
-from app.accounting.services.card_statement_service import SAUDI
+from app.accounting.services.card_statement_service import SAUDI, statement_view
 from app.accounting.services.historical_card_payments import HistoricalCardPaymentBatch, reconcile_historical_card_payments
 from app.accounting.services.ledger_service import LedgerService
 from app.core.models.user import User
@@ -183,3 +183,29 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         assert reconcile_historical_card_payments(db, 1, card.id, later_commit)["rows"][0]["status"] == "already_recorded"
         assert bank.current_balance == Decimal("110")
         assert card.current_balance == Decimal("750")
+
+        card.statement_cutoff_day = 5
+        card.payment_due_day = 2
+        statement = date(2026, 10, 5)
+        covered = HistoricalCardPurchases(covered_statement_on=statement, purchases=[StatementPurchase(
+            purchased_on=date(2026, 9, 30), posted_on=date(2026, 10, 2), merchant="Grocery", amount=Decimal("41.25"),
+        )])
+        as_of = datetime(2026, 10, 6, 12, tzinfo=SAUDI)
+        projected = statement_view(db, card, now=as_of)
+        count = db.query(JournalEntry).count()
+        assert reconcile_card_purchases(db, 1, card.id, covered)["rows"][0]["status"] == "ready"
+        assert db.query(JournalEntry).count() == count
+        committed = covered.model_copy(update={"preview": False})
+        purchase = reconcile_card_purchases(db, 1, card.id, committed)["rows"][0]
+        assert purchase["status"] == "posted"
+        assert db.query(JournalEntry).count() == count + 2
+        assert db.query(JournalEntry).filter_by(
+            related_reference=f"opening-credit-card:{card.id}:statement-history-entry:{purchase['journal_entry_id']}",
+        ).one().transaction_date.date() == statement
+        assert statement_view(db, card, now=as_of) == projected
+        assert card.current_balance == Decimal("750")
+        retry = reconcile_card_purchases(db, 1, card.id, committed)["rows"][0]
+        assert retry["status"] == "already_recorded" and retry["journal_entry_id"] == purchase["journal_entry_id"]
+        assert db.query(JournalEntry).count() == count + 2
+        with pytest.raises(ValueError, match="issued statement date"):
+            reconcile_card_purchases(db, 1, card.id, covered.model_copy(update={"covered_statement_on": date(2026, 10, 4)}))

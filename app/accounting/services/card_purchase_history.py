@@ -12,7 +12,7 @@ from app.accounting.models.journal_line import JournalLine
 from app.accounting.models.month_close import MonthClose
 from app.accounting.schemas.journal import JournalLineInput
 from app.accounting.services.account_resolver import AccountResolver
-from app.accounting.services.card_statement_service import SAUDI, aware
+from app.accounting.services.card_statement_service import SAUDI, aware, month_day, statement_view
 from app.accounting.services.ledger_service import LedgerService
 
 
@@ -27,6 +27,7 @@ class StatementPurchase(BaseModel):
 class HistoricalCardPurchases(BaseModel):
     purchases: list[StatementPurchase] = Field(min_length=1, max_length=250)
     preview: bool = True
+    covered_statement_on: date | None = None
 
 
 class HistoricalCardOpening(BaseModel):
@@ -178,6 +179,15 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
         db, user_id, card_id, allow_legacy_purchase_opening=True,
     )
     accounts = AccountResolver(db)
+    covered_on = request.covered_statement_on
+    offset_at = baseline
+    if covered_on is not None:
+        cutoff = statement_view(db, card)["statement_cutoff_date"]
+        offset_at = datetime.combine(covered_on, time(23, 59, 59), SAUDI)
+        if (covered_on < baseline_day or offset_at > datetime.now(UTC) or not cutoff or covered_on > cutoff
+                or not card.statement_cutoff_day
+                or covered_on != month_day(covered_on.year, covered_on.month, card.statement_cutoff_day)):
+            raise ValueError("Use a closed, issued statement date for this card.")
     historical_opening = historical_zero_opening_date(db, card)
     if checkpoint.related_reference == f"opening-credit-card:{card.id}:statement-start-checkpoint":
         entry = db.query(JournalEntry).filter_by(user_id=user_id, related_reference=f"opening-credit-card:{card.id}").one()
@@ -185,12 +195,21 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
 
     purchase_ref = f"credit-card-expense:{card.id}"
     marker = f"opening-credit-card:{card.id}:historical-purchase:"
+    covered_marker = f"opening-credit-card:{card.id}:statement-history-entry:"
     old_rows = (db.query(JournalEntry, JournalLine).join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
                 .join(Account, Account.id == JournalLine.account_id)
                 .filter(JournalEntry.user_id == user_id, JournalEntry.related_reference == purchase_ref,
                         Account.code == 2110, JournalLine.credit > 0).all())
     old_adjustments = {row[0] for row in db.query(JournalEntry.related_reference)
                        .filter(JournalEntry.user_id == user_id, JournalEntry.related_reference.startswith(marker)).all()}
+    covered_purchases = {}
+    if covered_on is not None:
+        offsets = db.query(JournalEntry.related_reference, JournalEntry.description).filter(
+            JournalEntry.user_id == user_id, JournalEntry.related_reference.startswith(covered_marker),
+            JournalEntry.description.startswith("Statement purchase offset · "),
+        ).all()
+        covered_purchases = {description.rsplit(" · ", 1)[-1]: int(reference.removeprefix(covered_marker))
+                             for reference, description in offsets}
     closed = db.query(MonthClose).filter_by(user_id=user_id, status="CLOSED").all()
     history_expense = accounts.get_by_code(5900)
     ledger = LedgerService(db)
@@ -198,13 +217,16 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
     seen = set()
 
     for item in request.purchases:
-        if not item.purchased_on <= item.posted_on < baseline_day:
+        if covered_on is not None and not baseline_day <= item.purchased_on <= item.posted_on <= covered_on:
+            raise ValueError("Each covered purchase must fall between the opening date and the issued statement.")
+        if covered_on is None and not item.purchased_on <= item.posted_on < baseline_day:
             raise ValueError("Every purchase and its bank posting must predate the opening balance.")
         if historical_opening and item.posted_on < historical_opening:
             raise ValueError("The bank posting predates the confirmed historical opening balance.")
         merchant = " ".join(item.merchant.split())
         fingerprint = f"{item.purchased_on}|{item.posted_on}|{item.amount:.2f}|{merchant.casefold()}|{item.occurrence}"
-        reference = marker + sha256(fingerprint.encode()).hexdigest()[:24]
+        key = sha256(fingerprint.encode()).hexdigest()[:24]
+        reference = marker + key
         if reference in seen:
             raise ValueError("The same statement row appears more than once in this batch.")
         seen.add(reference)
@@ -212,7 +234,11 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
         if reference in old_adjustments:
             result.append({**row, "status": "already_recorded"})
             continue
-        if any(period.period_start <= day <= period.period_end for period in closed for day in (item.purchased_on, baseline_day)):
+        if key in covered_purchases:
+            result.append({**row, "status": "already_recorded", "journal_entry_id": covered_purchases[key]})
+            continue
+        if any(period.period_start <= day <= period.period_end for period in closed
+               for day in (item.purchased_on, covered_on or baseline_day)):
             result.append({**row, "status": "closed_period"})
             continue
         if any(line.credit == item.amount and item.purchased_on - timedelta(days=1) <=
@@ -231,8 +257,10 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
                    JournalLineInput(account_id=liability.id, credit=item.amount)],
         )
         ledger.post(
-            user_id=user_id, transaction_date=baseline, related_reference=reference,
-            description=f"Card •• {card.last4} · opening balance offset · JE-{entry.id}",
+            user_id=user_id, transaction_date=offset_at,
+            related_reference=covered_marker + str(entry.id) if covered_on is not None else reference,
+            description=(f"Statement purchase offset · •• {card.last4} · JE-{entry.id} · {key}" if covered_on is not None
+                         else f"Card •• {card.last4} · opening balance offset · JE-{entry.id}"),
             lines=[JournalLineInput(account_id=liability.id, debit=item.amount),
                    JournalLineInput(account_id=equity_line.account_id, credit=item.amount)],
         )
