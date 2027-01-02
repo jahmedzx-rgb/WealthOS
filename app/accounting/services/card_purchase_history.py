@@ -216,8 +216,8 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
     seen = set()
 
     for item in request.purchases:
-        if covered_on is not None and not baseline_day <= item.purchased_on <= item.posted_on <= covered_on:
-            raise ValueError("Each covered purchase must fall between the opening date and the issued statement.")
+        if covered_on is not None and (item.purchased_on > item.posted_on or not baseline_day <= item.posted_on <= covered_on):
+            raise ValueError("Each covered purchase must settle between the opening date and the issued statement.")
         if covered_on is None and not item.purchased_on <= item.posted_on < baseline_day:
             raise ValueError("Every purchase and its bank posting must predate the opening balance.")
         if historical_opening and item.posted_on < historical_opening:

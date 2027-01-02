@@ -211,3 +211,11 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         assert db.query(JournalEntry).count() == count + 2
         with pytest.raises(ValueError, match="issued statement date"):
             reconcile_card_purchases(db, 1, card.id, covered.model_copy(update={"covered_statement_on": date(2026, 10, 4)}))
+
+        crossing = covered.model_copy(update={"purchases": [StatementPurchase(
+            purchased_on=date(2026, 9, 4), posted_on=date(2026, 9, 7), merchant="Market", amount=Decimal("19.30"),
+        )]})
+        result = reconcile_card_purchases(db, 1, card.id, crossing.model_copy(update={"preview": False}))
+        assert result["rows"][0]["status"] == "posted"
+        assert statement_view(db, card, now=as_of) == projected
+        assert card.current_balance == Decimal("750")
