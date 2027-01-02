@@ -199,9 +199,11 @@ def test_statement_history_preview_rejects_duplicates_and_keeps_balance_unchange
         purchase = reconcile_card_purchases(db, 1, card.id, committed)["rows"][0]
         assert purchase["status"] == "posted"
         assert db.query(JournalEntry).count() == count + 2
-        assert db.query(JournalEntry).filter_by(
+        offset = db.query(JournalEntry).filter_by(
             related_reference=f"opening-credit-card:{card.id}:statement-history-entry:{purchase['journal_entry_id']}",
-        ).one().transaction_date.date() == statement
+        ).one()
+        assert offset.transaction_date.date() == date(2026, 9, 30)
+        assert str(statement) in offset.description
         assert statement_view(db, card, now=as_of) == projected
         assert card.current_balance == Decimal("750")
         retry = reconcile_card_purchases(db, 1, card.id, committed)["rows"][0]

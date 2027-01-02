@@ -180,11 +180,10 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
     )
     accounts = AccountResolver(db)
     covered_on = request.covered_statement_on
-    offset_at = baseline
     if covered_on is not None:
         cutoff = statement_view(db, card)["statement_cutoff_date"]
-        offset_at = datetime.combine(covered_on, time(23, 59, 59), SAUDI)
-        if (covered_on < baseline_day or offset_at > datetime.now(UTC) or not cutoff or covered_on > cutoff
+        if (covered_on < baseline_day or datetime.combine(covered_on, time(23, 59, 59), SAUDI) > datetime.now(UTC)
+                or not cutoff or covered_on > cutoff
                 or not card.statement_cutoff_day
                 or covered_on != month_day(covered_on.year, covered_on.month, card.statement_cutoff_day)):
             raise ValueError("Use a closed, issued statement date for this card.")
@@ -237,8 +236,9 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
         if key in covered_purchases:
             result.append({**row, "status": "already_recorded", "journal_entry_id": covered_purchases[key]})
             continue
+        offset_day = item.purchased_on if covered_on is not None else baseline_day
         if any(period.period_start <= day <= period.period_end for period in closed
-               for day in (item.purchased_on, covered_on or baseline_day)):
+               for day in (item.purchased_on, offset_day)):
             result.append({**row, "status": "closed_period"})
             continue
         if any(line.credit == item.amount and item.purchased_on - timedelta(days=1) <=
@@ -249,17 +249,18 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
         if request.preview:
             result.append({**row, "status": "ready"})
             continue
+        purchase_at = datetime.combine(item.purchased_on, time(12), SAUDI)
         entry = ledger.post(
-            user_id=user_id, transaction_date=datetime.combine(item.purchased_on, time(12), SAUDI),
+            user_id=user_id, transaction_date=purchase_at,
             related_reference=purchase_ref,
             description=f"{merchant} · Statement card •• {card.last4} · bank posting {item.posted_on}",
             lines=[JournalLineInput(account_id=history_expense.id, debit=item.amount),
                    JournalLineInput(account_id=liability.id, credit=item.amount)],
         )
         ledger.post(
-            user_id=user_id, transaction_date=offset_at,
+            user_id=user_id, transaction_date=purchase_at if covered_on is not None else baseline,
             related_reference=covered_marker + str(entry.id) if covered_on is not None else reference,
-            description=(f"Statement purchase offset · •• {card.last4} · JE-{entry.id} · {key}" if covered_on is not None
+            description=(f"Statement purchase offset · •• {card.last4} · {covered_on} · JE-{entry.id} · {key}" if covered_on is not None
                          else f"Card •• {card.last4} · opening balance offset · JE-{entry.id}"),
             lines=[JournalLineInput(account_id=liability.id, debit=item.amount),
                    JournalLineInput(account_id=equity_line.account_id, credit=item.amount)],
@@ -267,4 +268,5 @@ def reconcile_card_purchases(db: Session, user_id: int, card_id: int, request: H
         result.append({**row, "status": "posted", "journal_entry_id": entry.id})
     if not request.preview:
         db.commit()
-    return {"opening_date": baseline_day, "card_balance": card.current_balance, "rows": result}
+    return {"opening_date": baseline_day, "card_balance": card.current_balance,
+            "covered_statement_on": covered_on, "rows": result}
